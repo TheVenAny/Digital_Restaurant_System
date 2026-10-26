@@ -156,7 +156,7 @@ Managers maintain ingredient quantities by location and receive low-stock alerts
 ## Assumptions
 
 - The initial operating scope is one restaurant and two food trucks; additional locations may be added later.
-- Customers can use a responsive online interface in a browser; dedicated native mobile applications are not required for the initial release.
+- Customers can use a responsive online interface in a browser and Flutter-based native mobile applications for iOS and Android; customer ordering workflows should be available across these clients.
 - Delivery is available only in service areas configured by the restaurant. A third-party delivery provider is not assumed.
 - Food trucks share their service location and availability with the system, and staff are responsible for keeping that information current.
 - Payment processing is provided through an approved payment service; the restaurant system does not store full payment card details.
