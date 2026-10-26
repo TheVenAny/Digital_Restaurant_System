@@ -1,0 +1,794 @@
+openapi: 3.1.0
+info:
+  title: Restaurant Digital Platform API
+  version: 1.0.0
+  description: >
+    REST contract for customer ordering, staff fulfillment, dining service,
+    location operations, and manager workflows. Provider credentials and
+    payment card data are never accepted by these API operations.
+servers:
+  - url: /api/v1
+security: []
+tags:
+  - name: Locations
+  - name: Menu
+  - name: Orders
+  - name: Staff
+  - name: Dining
+  - name: Management
+paths:
+  /locations:
+    get:
+      tags: [Locations]
+      summary: List locations and current service availability
+      responses:
+        "200":
+          description: Available restaurant and food-truck locations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Location"
+  /locations/{locationId}/menu:
+    get:
+      tags: [Menu]
+      summary: Get a location-specific menu and current availability
+      parameters:
+        - $ref: "#/components/parameters/LocationId"
+      responses:
+        "200":
+          description: Menu items, prices, options, and availability
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/MenuItem"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /orders:
+    post:
+      tags: [Orders]
+      summary: Submit an online order for server-side validation and payment
+      description: >
+        Requires an Idempotency-Key. The server recalculates prices and
+        availability before creating a hosted checkout with the configured
+        provider. The response includes a provider redirect when payment is
+        pending. The request never carries raw card details. An order is
+        accepted only after confirmed payment when prepayment is required.
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateOrder"
+      responses:
+        "201":
+          description: Order accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "202":
+          description: Payment or order confirmation is pending
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "409":
+          description: Idempotency conflict or selected item/time is no longer available
+        "422":
+          description: Invalid options, fulfillment choice, or payment input
+  /orders/{orderId}:
+    get:
+      tags: [Orders]
+      summary: Get current order progress and estimate
+      description: >
+        Guest access requires the unguessable, short-lived order access token
+        returned at submission; the order identifier alone grants no access.
+      security:
+        - bearerAuth: []
+        - guestOrderAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      responses:
+        "200":
+          description: Order visible to its customer or authorized staff
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /orders/{orderId}/notifications:
+    put:
+      tags: [Orders]
+      summary: Set customer-selected email or text updates for an order
+      security:
+        - bearerAuth: []
+        - guestOrderAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channels]
+              properties:
+                channels:
+                  type: array
+                  uniqueItems: true
+                  items:
+                    type: string
+                    enum: [email, text]
+      responses:
+        "204":
+          description: Preferences saved; the order tracker remains available
+        "422":
+          description: Channel is unavailable or consent/verification is missing
+  /staff/queue:
+    get:
+      tags: [Staff]
+      summary: List orders visible to the signed-in staff member
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: locationId
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Location-authorized work queue
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Order"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /staff/orders/{orderId}/status:
+    post:
+      tags: [Staff, Orders]
+      summary: Advance an order and optionally revise its estimate
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - preparing
+                    - ready_for_pickup
+                    - out_for_delivery
+                    - fulfilled
+                    - cancelled
+                estimatedFulfillmentAt:
+                  type: [string, "null"]
+                  format: date-time
+      responses:
+        "200":
+          description: Updated order and status event
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Status transition is not valid for the current order
+  /staff/orders:
+    post:
+      tags: [Staff, Orders]
+      summary: Record a phone or in-person order for a location
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/TableOrder"
+                - type: object
+                  required: [locationId, fulfillmentMethod, source]
+                  properties:
+                    locationId:
+                      type: string
+                    fulfillmentMethod:
+                      type: string
+                      enum: [pickup, delivery, dine_in]
+                    source:
+                      type: string
+                      enum: [phone, in_person]
+      responses:
+        "201":
+          description: Staff-entered order added to the location queue
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /staff/service-requests:
+    get:
+      tags: [Staff, Dining]
+      summary: List service requests for an authorized location
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: locationId
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Open and recently handled requests for assigned tables
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /staff/service-requests/{requestId}:
+    patch:
+      tags: [Staff, Dining]
+      summary: Claim or handle a service request
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status:
+                  type: string
+                  enum: [claimed, handled]
+      responses:
+        "200":
+          description: Request updated and relevant clients notified
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: Request is no longer open or claimable
+  /tables/{tableId}/orders:
+    post:
+      tags: [Dining, Orders]
+      summary: Submit an order for an active dine-in table
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: tableId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TableOrder"
+      responses:
+        "201":
+          description: Table order submitted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+        "409":
+          description: Table is inactive or not currently serving
+  /tables/{tableId}/bill:
+    get:
+      tags: [Dining]
+      summary: Review the current bill for an active table
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: tableId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Open bill with itemized total and optional tip amount
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /tables/{tableId}/bill/checkout:
+    post:
+      tags: [Dining]
+      summary: Settle a table bill with an optional tip
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: tableId
+          in: path
+          required: true
+          schema:
+            type: string
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                tip:
+                  $ref: "#/components/schemas/Money"
+      responses:
+        "202":
+          description: Hosted checkout started; bill is settled after confirmed payment
+        "409":
+          description: Bill is already settled or table service is inactive
+  /tables/{tableId}/service-requests:
+    post:
+      tags: [Dining]
+      summary: Request assistance at an active table
+      security:
+        - bearerAuth: []
+        - {}
+      parameters:
+        - name: tableId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [requestType]
+              properties:
+                requestType:
+                  type: string
+                  enum: [server, bill, other]
+                note:
+                  type: string
+                  maxLength: 500
+      responses:
+        "201":
+          description: Request is open and visible to assigned service staff
+        "409":
+          description: Table is inactive or has no service assignment
+  /manager/locations/{locationId}/inventory/{ingredientId}:
+    patch:
+      tags: [Management]
+      summary: Adjust location stock or its low-stock threshold
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LocationId"
+        - name: ingredientId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                quantityDelta:
+                  type: number
+                lowStockThreshold:
+                  type: number
+                reason:
+                  type: string
+                  enum: [receipt, adjustment, waste]
+              minProperties: 1
+      responses:
+        "200":
+          description: Inventory balance and resulting alert state
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /manager/locations/{locationId}/menu:
+    put:
+      tags: [Management, Menu]
+      summary: Update menu items, prices, options, and location availability
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LocationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/MenuItem"
+      responses:
+        "200":
+          description: Location menu updated
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /manager/locations/{locationId}/operations:
+    patch:
+      tags: [Management, Locations]
+      summary: Update location hours, service modes, and availability
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LocationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              minProperties: 1
+      responses:
+        "200":
+          description: Location operations updated and clients notified
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /manager/locations/{locationId}/position:
+    put:
+      tags: [Management, Locations]
+      summary: Record a food-truck position and current service availability
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LocationId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [coordinates, serviceAvailability]
+              properties:
+                coordinates:
+                  $ref: "#/components/schemas/Coordinates"
+                serviceAvailability:
+                  type: string
+                  enum: [open, closed, paused, unavailable]
+      responses:
+        "200":
+          description: Position and availability recorded with server timestamp
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /manager/staff/{staffId}/locations:
+    put:
+      tags: [Management, Staff]
+      summary: Grant or revoke staff role and location assignments
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: staffId
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                required: [locationId, role]
+                properties:
+                  locationId:
+                    type: string
+                  role:
+                    type: string
+      responses:
+        "200":
+          description: Staff location grants replaced; revoked access is no longer valid
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /customers/me/preferences:
+    put:
+      tags: [Orders]
+      summary: Save dietary preferences for an account customer
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dietaryPreferences:
+                  type: array
+                  items:
+                    type: string
+      responses:
+        "200":
+          description: Preferences saved; these are not an allergen-safety guarantee
+  /customers/me/orders:
+    get:
+      tags: [Orders]
+      summary: Review the signed-in customer's order history
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Customer's historical orders, with current item availability excluded
+  /orders/{orderId}/rewards:
+    put:
+      tags: [Orders]
+      summary: Apply an eligible reward before payment
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/OrderId"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rewardId]
+              properties:
+                rewardId:
+                  type: string
+      responses:
+        "200":
+          description: Updated order summary with server-calculated reward value
+        "409":
+          description: Reward is not eligible or the order is no longer editable
+  /webhooks/payments/{provider}:
+    post:
+      tags: [Orders]
+      summary: Receive an authenticated payment-provider event
+      description: >
+        Provider signature verification is required. Events are deduplicated
+        by provider event ID before payment/order state changes are applied.
+      parameters:
+        - name: provider
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Event verified and processed or safely recognized as a duplicate
+        "400":
+          description: Invalid signature or event payload
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    guestOrderAuth:
+      type: apiKey
+      in: header
+      name: X-Order-Access-Token
+  parameters:
+    LocationId:
+      name: locationId
+      in: path
+      required: true
+      schema:
+        type: string
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      schema:
+        type: string
+        minLength: 16
+        maxLength: 128
+  responses:
+    Forbidden:
+      description: Caller is not authorized for this order, role, or location
+    NotFound:
+      description: Resource does not exist or is not visible to caller
+  schemas:
+    Location:
+      type: object
+      required: [id, name, type, serviceAvailability]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        type:
+          type: string
+          enum: [restaurant, food_truck]
+        serviceAvailability:
+          type: string
+          enum: [open, closed, paused, unavailable]
+        coordinates:
+          oneOf:
+            - $ref: "#/components/schemas/Coordinates"
+            - type: "null"
+        locationUpdatedAt:
+          type: [string, "null"]
+          format: date-time
+        locationStale:
+          type: boolean
+    Coordinates:
+      type: object
+      required: [latitude, longitude]
+      properties:
+        latitude:
+          type: number
+          minimum: -90
+          maximum: 90
+        longitude:
+          type: number
+          minimum: -180
+          maximum: 180
+    MenuItem:
+      type: object
+      required: [id, name, price, available]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        price:
+          $ref: "#/components/schemas/Money"
+        available:
+          type: boolean
+        options:
+          type: array
+          items:
+            type: object
+        dietaryAttributes:
+          type: array
+          items:
+            type: string
+        nutrition:
+          oneOf:
+            - type: object
+            - type: "null"
+        allergenInformation:
+          type: [string, "null"]
+    Money:
+      type: object
+      required: [amountMinor, currency]
+      properties:
+        amountMinor:
+          type: integer
+          minimum: 0
+        currency:
+          type: string
+          pattern: "^[A-Z]{3}$"
+    CreateOrder:
+      type: object
+      required: [locationId, fulfillmentMethod, items]
+      properties:
+        locationId:
+          type: string
+        fulfillmentMethod:
+          type: string
+          enum: [pickup, delivery]
+        requestedFulfillmentAt:
+          type: [string, "null"]
+          format: date-time
+        deliveryAddress:
+          type: [string, "null"]
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/OrderLineInput"
+    TableOrder:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: "#/components/schemas/OrderLineInput"
+    OrderLineInput:
+      type: object
+      required: [menuItemId, quantity]
+      properties:
+        menuItemId:
+          type: string
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 50
+        optionIds:
+          type: array
+          items:
+            type: string
+        notes:
+          type: string
+          maxLength: 500
+    Order:
+      type: object
+      required: [id, locationId, fulfillmentMethod, status, items, total, updatedAt]
+      properties:
+        id:
+          type: string
+        locationId:
+          type: string
+        fulfillmentMethod:
+          type: string
+          enum: [pickup, delivery, dine_in]
+        status:
+          type: string
+          enum:
+            - pending_payment
+            - accepted
+            - preparing
+            - ready_for_pickup
+            - out_for_delivery
+            - fulfilled
+            - cancelled
+        paymentStatus:
+          type: string
+          enum: [requires_action, authorized, paid, failed, refunded]
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/OrderLineInput"
+        total:
+          $ref: "#/components/schemas/Money"
+        estimatedFulfillmentAt:
+          type: [string, "null"]
+          format: date-time
+        paymentAction:
+          oneOf:
+            - type: object
+              required: [type, redirectUrl]
+              properties:
+                type:
+                  type: string
+                  enum: [checkout_redirect]
+                redirectUrl:
+                  type: string
+                  format: uri
+            - type: "null"
+        trackingAccessToken:
+          type: [string, "null"]
+          description: >
+            Returned only for guest orders at submission. Treat as a secret;
+            the order identifier alone does not authorize tracker access.
+        updatedAt:
+          type: string
+          format: date-time

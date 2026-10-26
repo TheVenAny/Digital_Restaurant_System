@@ -1,0 +1,80 @@
+# WebSocket Event Contract
+
+## Connection and Authorization
+
+- Connect to `/api/v1/events` over `wss://` in deployed environments.
+- Authenticate with the same short-lived staff/customer bearer identity used by REST. Do not put long-lived credentials in a query string.
+- The server authorizes each subscription against the order owner or the staff member's current role and location grants. A client cannot subscribe to an arbitrary location or order by identifier alone.
+- REST remains the source for initial state and recovery. WebSocket events are notifications of committed state changes, not the only copy of business data.
+
+## Client Messages
+
+### Subscribe
+
+```json
+{
+  "type": "subscribe",
+  "requestId": "client-generated-id",
+  "resource": {
+    "kind": "order",
+    "id": "order-id"
+  },
+  "afterEventId": "optional-last-seen-event-id"
+}
+```
+
+`resource.kind` is `order`, `staff_queue`, `service_requests`, or `location_operations`. Staff queue and operations subscriptions require an active grant for that location. Order subscriptions require order ownership or location authorization.
+
+### Unsubscribe
+
+```json
+{
+  "type": "unsubscribe",
+  "requestId": "client-generated-id",
+  "subscriptionId": "server-issued-id"
+}
+```
+
+The server may return a subscription error for invalid input, revoked access, or an unavailable replay cursor. The client must reload the current authorized resource over REST when replay is unavailable.
+
+## Server Event Envelope
+
+```json
+{
+  "eventId": "server-generated-monotonic-or-opaque-id",
+  "eventType": "order.status_changed",
+  "occurredAt": "2026-10-26T18:30:00Z",
+  "resource": {
+    "kind": "order",
+    "id": "order-id",
+    "locationId": "location-id"
+  },
+  "data": {
+    "status": "preparing",
+    "estimatedFulfillmentAt": "2026-10-26T18:45:00Z"
+  }
+}
+```
+
+## Event Types
+
+| Event type | Audience | Data |
+|---|---|---|
+| `order.created` | Authorized location staff | Order identifier, fulfillment method, due time |
+| `order.status_changed` | Order customer and authorized location staff | Current status and optional revised estimate |
+| `order.payment_changed` | Order customer and authorized location staff as appropriate | Payment outcome, not card data |
+| `order.availability_changed` | Affected customer and authorized staff | Changed item/time and available next action |
+| `service_request.created` | Assigned service staff | Table identifier, request type, created time |
+| `service_request.updated` | Customer at the table and assigned service staff | Request state and responsible staff where appropriate |
+| `inventory.low_stock` | Authorized managers for the location | Ingredient, location, remaining quantity, threshold |
+| `location.availability_changed` | Customers viewing the location and authorized staff | Service availability and updated time |
+| `location.position_changed` | Customers viewing that truck and authorized staff | Coordinates, update time, stale flag |
+
+## Delivery and Recovery Rules
+
+- Emit events only after the corresponding database transaction commits.
+- Include a stable event identifier; clients deduplicate repeated delivery by `eventId`.
+- Preserve event order per resource. Clients tolerate reconnects and duplicate events.
+- On reconnect, client fetches authoritative REST state and may request events after its last event identifier. If replay is unavailable, the server explicitly signals that the client must refresh.
+- Redis may fan events out between API instances, but event creation and core order state remain durable in PostgreSQL.
+- Expired credentials, revoked staff access, and failed authorization close or revoke affected subscriptions. Never broadcast payment secrets, full contact details, or data outside the caller's permissions.

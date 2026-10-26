@@ -8,6 +8,14 @@
 
 **Input**: User-provided customer interviews and system requirements for a modern restaurant serving dine-in, takeout, delivery, one restaurant, and two food trucks.
 
+## Clarifications
+
+### Session 2026-10-26
+
+- Q: How should staff access and role permissions be managed across the restaurant and food trucks? → A: Individual staff accounts with role and location permissions managed by authorized managers.
+- Q: How should customers receive order confirmations and updates when they are not actively viewing the order tracker? → A: Keep the order tracker available and offer customer-selected email or text updates.
+- Q: After how long without a location update should a food truck's displayed location be labeled stale? → A: 15 minutes.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Order and track a meal (Priority: P1)
@@ -25,6 +33,7 @@ A customer places an order online for pickup at the restaurant or a participatin
 3. **Given** a customer chooses a food truck, **When** the truck's location or service availability changes before the order is submitted, **Then** the customer is shown the current location and availability and can confirm or choose another option.
 4. **Given** a customer chooses delivery, **When** their delivery address is outside the service area, **Then** the system explains that delivery is unavailable and offers any available pickup options.
 5. **Given** a customer wants a future order, **When** they select an available scheduled time, **Then** the system confirms the time only if the selected location can fulfill the order then.
+6. **Given** a customer selects email or text updates, **When** the order is accepted or its status changes, **Then** the system sends the confirmation or update through the selected channel while keeping the order tracker available.
 
 ---
 
@@ -57,7 +66,7 @@ Restaurant and food-truck staff use role-appropriate views to receive and manage
 
 1. **Given** an order is accepted, **When** it is assigned to a location, **Then** that location's authorized staff can see it in a work queue with its due time, items, and fulfillment method.
 2. **Given** staff begin or complete an order stage, **When** they update its status, **Then** the update is visible to relevant staff and the customer, with any changed estimate.
-3. **Given** a staff member tries to access a task outside their assigned role, **When** they request that task, **Then** the system denies the action and does not expose restricted information.
+3. **Given** a staff member is signed in to their individual account, **When** they try to access a task outside their assigned role or locations, **Then** the system denies the action and does not expose restricted information.
 4. **Given** a manager updates a menu, location hours, or truck service availability, **When** the change is saved, **Then** customers and staff see the current information for the affected location.
 5. **Given** a phone or in-person order is accepted by staff, **When** staff record it in the system, **Then** it joins the appropriate location's order queue and can be tracked through fulfillment.
 
@@ -84,7 +93,7 @@ Managers maintain ingredient quantities by location and receive low-stock alerts
 - A menu item or ingredient becomes unavailable while a customer is checking out; the order is not accepted with unavailable items, and the customer is told what changed before payment is completed.
 - Payment is declined, interrupted, or receives no confirmation; the order is not represented as paid or accepted, and the customer receives a clear next step without being charged twice.
 - A location is closed, at capacity, or no longer serving at the selected time; the customer is prevented from submitting an order for that option and is shown available alternatives.
-- A food truck moves or loses service connectivity; its last reported location is not presented as current, and ordering is paused or clearly limited until availability can be confirmed.
+- A food truck moves or loses service connectivity; its last reported location is labeled stale after 15 minutes without an update, and ordering is paused or clearly limited until availability can be confirmed.
 - Preparation takes longer than estimated; staff can revise the estimate and customers can see that it changed.
 - A customer submits duplicate requests or loses connectivity during submission; the system avoids duplicate orders and communicates whether the original request succeeded.
 - A dietary preference is not a guarantee that a meal is allergen-free; the system clearly distinguishes preference matches from verified allergen safety and directs customers to confirm critical allergy concerns with staff.
@@ -100,15 +109,15 @@ Managers maintain ingredient quantities by location and receive low-stock alerts
 - **FR-003**: The system MUST allow customers to customize eligible menu items and select an available fulfillment time, including a scheduled time where supported.
 - **FR-004**: The system MUST present an order summary, applicable charges, and final total before payment is submitted.
 - **FR-005**: The system MUST support online payment and MUST NOT require customers to provide payment card details by telephone.
-- **FR-006**: The system MUST communicate order acceptance, payment outcome, fulfillment location, estimated time, and subsequent status changes to the customer.
+- **FR-006**: The system MUST communicate order acceptance, payment outcome, fulfillment location, estimated time, and subsequent status changes in the order tracker, and MUST offer customers a choice of email or text updates.
 - **FR-007**: The system MUST allow authorized staff to advance an order through preparation and fulfillment statuses, including ready for pickup and out for delivery when applicable.
 - **FR-008**: The system MUST route each accepted order to its selected fulfillment location and make it visible to authorized staff responsible for that location.
-- **FR-009**: The system MUST display food-truck service availability and its most recently confirmed location, and MUST identify location information that is no longer current.
+- **FR-009**: The system MUST display food-truck service availability and its most recently confirmed location, and MUST label the location stale when it has not been updated for more than 15 minutes.
 - **FR-010**: The system MUST support dine-in table identification, digital menu access, table-linked ordering, and customer requests for server assistance.
 - **FR-011**: The system MUST make table assignments, incoming assistance requests, and order updates visible to authorized service staff.
 - **FR-012**: The system MUST allow customers to review and settle a dine-in bill and optionally add a tip.
 - **FR-013**: The system MUST allow authorized staff to record phone and in-person orders in the same location-based fulfillment workflow as online orders.
-- **FR-014**: The system MUST provide role-appropriate access for customers, service staff, kitchen staff, and managers, limiting each role to the actions and information needed for its work.
+- **FR-014**: The system MUST provide each staff member an individual account and enforce permissions based on their assigned role and authorized locations; authorized managers MUST be able to grant and revoke staff access.
 - **FR-015**: The system MUST allow authorized managers to maintain menus, prices, location hours, service availability, and staff access for participating locations.
 - **FR-016**: The system MUST track ingredient stock by location and record stock changes associated with ingredient use.
 - **FR-017**: The system MUST allow managers to set low-stock thresholds and notify authorized staff when a location's stock falls below a threshold.
