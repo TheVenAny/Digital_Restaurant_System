@@ -12,11 +12,11 @@ Build a restaurant ordering and operations platform for one restaurant and two f
 
 **Language/Version**: Python 3.x for the API; Dart/Flutter stable channel for web, iOS, Android, and tablet clients
 
-**Primary Dependencies**: FastAPI, Pydantic, SQLAlchemy, PostgreSQL driver, Redis client; Flutter with REST and WebSocket support; hosted payment and email/SMS provider adapters
+**Primary Dependencies**: FastAPI, Pydantic, SQLAlchemy, PostgreSQL driver, Redis client; Flutter with REST and WebSocket support; Stripe or Square payment adapter; email/SMS provider adapters
 
-**Storage**: PostgreSQL for customers, staff, roles, locations, menus, orders, payments' provider references, inventory, service requests, rewards, and audit/history records; Redis for transient cache, rate limiting, and WebSocket coordination. MongoDB is not required for the initial release.
+**Storage**: PostgreSQL for customers, staff, roles, locations, menus, orders, payments' provider references, ingredient-level inventory tracked per location, service requests, rewards, and audit/history records; meal customizations reference the ingredients they consume. Redis is for transient cache, rate limiting, and WebSocket coordination. MongoDB is not required for the initial release.
 
-**Testing**: pytest for backend unit, API, and integration tests; Flutter unit/widget tests and mobile integration/build checks; end-to-end scenarios across browser, mobile, and tablet for customer ordering, staff fulfillment, dine-in service, and manager operations
+**Testing**: pytest for backend unit, API, and integration tests; Flutter unit/widget tests and mobile integration/build checks; end-to-end scenarios across browser, mobile, and tablet for customer ordering, staff fulfillment, dine-in service, and manager operations. Validation covers location routing and location-specific menu/inventory availability, ingredient consumption and low-stock alerts, role and location permissions, payment and duplicate-submission behavior, kitchen status and service-request event propagation, scheduled-order preparation notifications, and remote food-truck order receipt.
 
 **Target Platform**: Responsive modern browsers; native iOS and Android phones; Flutter-capable restaurant/tablet devices; Dockerized API and worker deployable to an organization-approved AWS or Azure container platform
 
@@ -24,15 +24,15 @@ Build a restaurant ordering and operations platform for one restaurant and two f
 
 **Performance Goals**: Meet the measurable user outcomes in the spec: order status changes visible within one minute for at least 90% of tests; service requests visible to assigned staff within one minute for at least 90% of tests; at least 90% of first-time test customers complete standard pickup ordering including payment within three minutes
 
-**Constraints**: One restaurant and two trucks initially; never store full payment card data; enforce individual staff identities, roles, and location permissions; do not accept unavailable items or times; label truck locations stale after 15 minutes; disclose incomplete nutrition/allergen data; support optional customer accounts; protect order submission against retries/duplicates
+**Constraints**: One restaurant and two trucks initially; route each order to its intended location and track inventory/menu availability per location; meal customizations consume ingredient-level inventory and low-stock conditions notify administrators; food trucks receive remote orders through the system; scheduled orders trigger preparation notifications at the appropriate time; never store full payment card data; enforce individual staff identities, roles, and location permissions; do not accept unavailable items or times; label truck locations stale after 15 minutes; disclose incomplete nutrition/allergen data; support optional customer accounts; protect order submission against retries/duplicates
 
 **Scale/Scope**: Initial deployment serves one restaurant, two food trucks, customer web and mobile clients, and authorized staff/managers using tablets. The data model and location authorization must permit adding locations later without cross-location stock or access leakage.
 
 ## Constitution Check
 
-The repository's `.specify/memory/constitution.md` contains unfilled template placeholders rather than ratified project principles. There are therefore no project-specific gates to apply. The plan uses a single client, one API service, and PostgreSQL as the system of record; optional integrations remain adapters and MongoDB is excluded from the initial scope. No constitution violations are identified.
+The repository's `.specify/memory/constitution.md` defines binding principles and technical foundations; its ratification-date placeholder does not remove those requirements. This plan aligns with the Flutter client, FastAPI backend, WebSocket updates, PostgreSQL and Redis storage, Docker packaging, AWS or Azure deployment, and Stripe or Square payment foundations. Its location-aware domain model routes orders and tracks ingredient inventory per location; role and location permissions protect staff operations; WebSocket and worker workflows support status updates, service alerts, remote food-truck orders, and scheduled-order preparation notifications. The validation plan explicitly covers the affected location, inventory, permission, payment, and real-time behaviors.
 
-**Gate**: PASS (no ratified principles or project-specific constraints are present to fail).
+**Gate**: PASS, subject to implementation and review demonstrating the stated acceptance and validation criteria. Constitution compliance is a required feature gate, not an assumption based on architecture alone.
 
 ## Project Structure
 
@@ -86,4 +86,4 @@ deploy/
 
 ## Complexity Tracking
 
-No constitution gate violations require justification.
+No constitution exceptions are proposed. The constitution's requirements are carried into the architecture, constraints, and validation plan above.
