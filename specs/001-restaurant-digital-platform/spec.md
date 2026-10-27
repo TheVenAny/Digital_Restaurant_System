@@ -15,6 +15,7 @@
 - Q: How should staff access and role permissions be managed across the restaurant and food trucks? → A: Individual staff accounts with role and location permissions managed by authorized managers.
 - Q: How should customers receive order confirmations and updates when they are not actively viewing the order tracker? → A: Keep the order tracker available and offer customer-selected email or text updates.
 - Q: After how long without a location update should a food truck's displayed location be labeled stale? → A: 15 minutes.
+- Q: How should a customer who places an order without an account securely reopen its order tracker later? → A: Give each order a private, hard-to-guess tracker link that works for both guests and account holders.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -125,7 +126,7 @@ Managers maintain ingredient quantities by location and receive low-stock alerts
 - **FR-019**: The system MUST allow customers to create an account, view order history, and save dietary preferences.
 - **FR-020**: The system MUST present nutrition information when it is available and MUST NOT describe dietary preference matches as a guarantee of allergen safety.
 - **FR-021**: The system MUST support earning and redeeming customer rewards and show the effect of a selected reward before order submission.
-- **FR-022**: The system MUST provide customers a way to review current progress and the latest estimated fulfillment time for an accepted order.
+- **FR-022**: The system MUST provide customers a private, hard-to-guess tracker link to review current progress and the latest estimated fulfillment time for an accepted order, without requiring an account.
 - **FR-023**: The system MUST prevent duplicate order creation when a customer retries after an uncertain submission outcome.
 - **FR-024**: The system MUST clearly communicate unavailable locations, items, delivery areas, and time slots before accepting payment.
 
