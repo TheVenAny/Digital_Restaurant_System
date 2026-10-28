@@ -1,0 +1,339 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:web_socket_channel/status.dart' as status;
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+import 'api_config.dart';
+import 'api_models.dart';
+
+typedef WebSocketConnector = FutureOr<WebSocketChannel> Function(Uri uri);
+typedef RestReload = Future<void> Function(Set<ApiResource> resources);
+
+enum LiveConnectionState { disconnected, connecting, connected, reconnecting }
+
+/// WebSocket client that treats REST as authoritative after every reconnect.
+final class RecoveringWebSocketClient {
+  RecoveringWebSocketClient({
+    required ApiConfig config,
+    required RestReload reloadFromRest,
+    WebSocketConnector? connector,
+  }) : _config = config,
+       _reloadFromRest = reloadFromRest,
+       _connector = connector ?? WebSocketChannel.connect;
+
+  static const _deduplicationWindow = 512;
+
+  final ApiConfig _config;
+  final RestReload _reloadFromRest;
+  final WebSocketConnector _connector;
+  final Map<ApiResource, String?> _resources = {};
+  final Map<ApiResource, String> _serverSubscriptionIds = {};
+  final Map<String, ApiResource> _pendingSubscriptionRequests = {};
+  final Set<String> _recentEventIds = {};
+  final ListQueue<String> _eventIdOrder = ListQueue();
+  final StreamController<ApiEvent> _eventController =
+      StreamController.broadcast(sync: true);
+  final StreamController<LiveConnectionState> _stateController =
+      StreamController.broadcast(sync: true);
+  final StreamController<Object> _errorController = StreamController.broadcast(
+    sync: true,
+  );
+
+  WebSocketChannel? _channel;
+  StreamSubscription<Object?>? _socketSubscription;
+  Timer? _reconnectTimer;
+  LiveConnectionState _state = LiveConnectionState.disconnected;
+  int _generation = 0;
+  int _reconnectAttempts = 0;
+  int _requestSequence = 0;
+  bool _manuallyDisconnected = true;
+  bool _hasConnected = false;
+  bool _disposed = false;
+
+  Stream<ApiEvent> get events => _eventController.stream;
+  Stream<LiveConnectionState> get states => _stateController.stream;
+  Stream<Object> get errors => _errorController.stream;
+  LiveConnectionState get state => _state;
+  Set<ApiResource> get subscribedResources => Set.unmodifiable(_resources.keys);
+
+  Future<void> connect() async {
+    _ensureUsable();
+    if (_state == LiveConnectionState.connected ||
+        _state == LiveConnectionState.connecting) {
+      return;
+    }
+    _manuallyDisconnected = false;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    await _open(isReconnect: _hasConnected);
+  }
+
+  void subscribe(ApiResource resource, {String? afterEventId}) {
+    _ensureUsable();
+    _resources[resource] = afterEventId ?? _resources[resource];
+    if (_state == LiveConnectionState.connected) {
+      _sendSubscribe(resource);
+    }
+  }
+
+  void unsubscribe(ApiResource resource) {
+    _ensureUsable();
+    _resources.remove(resource);
+    final subscriptionId = _serverSubscriptionIds.remove(resource);
+    if (_state != LiveConnectionState.connected || subscriptionId == null) {
+      return;
+    }
+    _send({
+      'type': 'unsubscribe',
+      'requestId': _nextRequestId(),
+      'subscriptionId': subscriptionId,
+    });
+  }
+
+  Future<void> disconnect() async {
+    if (_disposed) {
+      return;
+    }
+    _manuallyDisconnected = true;
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _generation++;
+    final subscription = _socketSubscription;
+    final channel = _channel;
+    _socketSubscription = null;
+    _channel = null;
+    await subscription?.cancel();
+    await channel?.sink.close(status.normalClosure);
+    _setState(LiveConnectionState.disconnected);
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) {
+      return;
+    }
+    await disconnect();
+    _disposed = true;
+    await Future.wait([
+      _eventController.close(),
+      _stateController.close(),
+      _errorController.close(),
+    ]);
+  }
+
+  Future<void> _open({required bool isReconnect}) async {
+    final generation = ++_generation;
+    _setState(
+      isReconnect
+          ? LiveConnectionState.reconnecting
+          : LiveConnectionState.connecting,
+    );
+
+    WebSocketChannel? channel;
+    try {
+      channel = await _connector(_config.eventsUri);
+      if (generation != _generation || _manuallyDisconnected) {
+        await channel.sink.close(status.normalClosure);
+        return;
+      }
+      _channel = channel;
+      _socketSubscription = channel.stream.listen(
+        (message) => _onMessage(message),
+        onError: (Object error, StackTrace stackTrace) {
+          _errorController.add(error);
+          unawaited(_onSocketClosed(generation));
+        },
+        onDone: () => unawaited(_onSocketClosed(generation)),
+        cancelOnError: false,
+      );
+      await channel.ready;
+
+      if (generation != _generation || _manuallyDisconnected) {
+        return;
+      }
+      if (isReconnect && _resources.isNotEmpty) {
+        await _reloadFromRest(Set.unmodifiable(_resources.keys));
+      }
+      if (generation != _generation || _manuallyDisconnected) {
+        return;
+      }
+
+      _serverSubscriptionIds.clear();
+      _pendingSubscriptionRequests.clear();
+      _reconnectAttempts = 0;
+      _hasConnected = true;
+      _setState(LiveConnectionState.connected);
+      for (final resource in _resources.keys) {
+        _sendSubscribe(resource);
+      }
+    } on Object catch (error) {
+      if (generation == _generation && !_manuallyDisconnected) {
+        _errorController.add(error);
+        await _discardChannel();
+        _scheduleReconnect();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> _onSocketClosed(int generation) async {
+    if (generation != _generation || _manuallyDisconnected || _disposed) {
+      return;
+    }
+    _generation++;
+    await _discardChannel();
+    _scheduleReconnect();
+  }
+
+  Future<void> _discardChannel() async {
+    final subscription = _socketSubscription;
+    final channel = _channel;
+    _socketSubscription = null;
+    _channel = null;
+    await subscription?.cancel();
+    await channel?.sink.close(status.normalClosure);
+  }
+
+  void _scheduleReconnect() {
+    if (_manuallyDisconnected || _disposed || _reconnectTimer != null) {
+      return;
+    }
+    _setState(LiveConnectionState.reconnecting);
+    final multiplier = 1 << math.min(_reconnectAttempts, 10);
+    final delayMilliseconds = math.min(
+      _config.reconnectMaxDelay.inMilliseconds,
+      _config.reconnectInitialDelay.inMilliseconds * multiplier,
+    );
+    _reconnectAttempts++;
+    _reconnectTimer = Timer(Duration(milliseconds: delayMilliseconds), () {
+      _reconnectTimer = null;
+      unawaited(_open(isReconnect: true).catchError((Object _) {}));
+    });
+  }
+
+  void _onMessage(Object? rawMessage) {
+    try {
+      final Object? decoded;
+      if (rawMessage is String) {
+        decoded = jsonDecode(rawMessage);
+      } else if (rawMessage is List<int>) {
+        decoded = jsonDecode(utf8.decode(rawMessage));
+      } else {
+        throw const FormatException('Unsupported WebSocket message type');
+      }
+      if (decoded is! Map) {
+        throw const FormatException('WebSocket message must be an object');
+      }
+      final message = Map<String, Object?>.from(decoded);
+
+      if (_handleSubscriptionAcknowledgement(message) ||
+          _handleReplayUnavailable(message)) {
+        return;
+      }
+
+      final event = ApiEvent.fromJson(message);
+      if (!_recentEventIds.add(event.eventId)) {
+        return;
+      }
+      _eventIdOrder.addLast(event.eventId);
+      if (_eventIdOrder.length > _deduplicationWindow) {
+        _recentEventIds.remove(_eventIdOrder.removeFirst());
+      }
+      if (_resources.containsKey(event.resource)) {
+        _resources[event.resource] = event.eventId;
+      }
+      _eventController.add(event);
+    } on Object catch (error) {
+      _errorController.add(error);
+    }
+  }
+
+  bool _handleSubscriptionAcknowledgement(JsonObject message) {
+    if (message['type'] != 'subscribed') {
+      return false;
+    }
+    final requestId = message['requestId'];
+    final subscriptionId = message['subscriptionId'];
+    if (requestId is String && subscriptionId is String) {
+      final resource = _pendingSubscriptionRequests.remove(requestId);
+      if (resource != null) {
+        _serverSubscriptionIds[resource] = subscriptionId;
+      }
+    }
+    return true;
+  }
+
+  bool _handleReplayUnavailable(JsonObject message) {
+    if (message['type'] != 'subscription_error' ||
+        message['code'] != 'replay_unavailable') {
+      return false;
+    }
+    final resourceValue = message['resource'];
+    if (resourceValue is! Map) {
+      throw const FormatException('Replay error is missing its resource');
+    }
+    final resource = ApiResource.fromJson(
+      Map<String, Object?>.from(resourceValue),
+    );
+    if (!_resources.containsKey(resource)) {
+      return true;
+    }
+    _resources[resource] = null;
+    unawaited(_reloadAfterReplayFailure(resource));
+    return true;
+  }
+
+  Future<void> _reloadAfterReplayFailure(ApiResource resource) async {
+    try {
+      await _reloadFromRest({resource});
+      if (_state == LiveConnectionState.connected &&
+          _resources.containsKey(resource)) {
+        _sendSubscribe(resource);
+      }
+    } on Object catch (error) {
+      _errorController.add(error);
+      await _onSocketClosed(_generation);
+    }
+  }
+
+  void _sendSubscribe(ApiResource resource) {
+    final requestId = _nextRequestId();
+    _pendingSubscriptionRequests[requestId] = resource;
+    _send({
+      'type': 'subscribe',
+      'requestId': requestId,
+      'resource': resource.toJson(),
+      if (_resources[resource] case final String eventId)
+        'afterEventId': eventId,
+    });
+  }
+
+  void _send(JsonObject message) {
+    final channel = _channel;
+    if (channel == null || _state != LiveConnectionState.connected) {
+      return;
+    }
+    channel.sink.add(jsonEncode(message));
+  }
+
+  String _nextRequestId() {
+    _requestSequence++;
+    return '${DateTime.now().microsecondsSinceEpoch}-$_requestSequence';
+  }
+
+  void _setState(LiveConnectionState nextState) {
+    if (_state == nextState) {
+      return;
+    }
+    _state = nextState;
+    _stateController.add(nextState);
+  }
+
+  void _ensureUsable() {
+    if (_disposed) {
+      throw StateError('RecoveringWebSocketClient has been disposed');
+    }
+  }
+}

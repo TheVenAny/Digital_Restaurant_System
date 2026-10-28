@@ -31,8 +31,8 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 
 - [x] T001 [P] Create the FastAPI package directories `backend/app/{api,auth,domain,integrations,services,workers}` and test directories `backend/tests/{unit,integration,contract}/`.
 - [x] T002 [P] Configure Python dependencies and developer commands for FastAPI, Pydantic, SQLAlchemy, PostgreSQL, Redis, and pytest in `backend/pyproject.toml`.
-- [ ] T003 [P] Create Flutter feature directories `client/flutter/lib/{customer,staff,manager,shared}/` and `client/flutter/test/`.
-- [ ] T004 [P] Configure the Flutter app package and REST/WebSocket dependencies in `client/flutter/pubspec.yaml`.
+- [X] T003 [P] Create Flutter feature directories `client/flutter/lib/{customer,staff,manager,shared}/` and `client/flutter/test/`.
+- [X] T004 [P] Configure the Flutter app package and REST/WebSocket dependencies in `client/flutter/pubspec.yaml`.
 - [X] T005 [P] Create the local API, worker, PostgreSQL, and Redis Compose services in `deploy/docker/compose.yaml`; add non-secret development settings to `deploy/docker/.env.example`.
 
 ## Phase 2: Foundational
@@ -51,7 +51,7 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - [ ] T008 [P] Implement JWT identity validation and role-plus-location authorization dependencies in `backend/app/auth/`; enforce that “permissions are evaluated for both role and assigned location on every protected operation”.
 - [ ] T009 [P] Implement FastAPI application setup, versioned routing, request validation, explicit domain-error responses, and structured logging in `backend/app/main.py` and `backend/app/api/`.
 - [ ] T010 Implement durable PostgreSQL event/outbox records, post-commit Redis fan-out, and authorized WebSocket subscriptions in `backend/app/events/`; follow `specs/001-restaurant-digital-platform/contracts/websocket-events.md` and keep PostgreSQL authoritative.
-- [ ] T011 [P] Implement typed Flutter API configuration, REST and WebSocket clients, and REST reload/recovery after reconnect in `client/flutter/lib/shared/data/`.
+- [X] T011 [P] Implement typed Flutter API configuration, REST and WebSocket clients, and REST reload/recovery after reconnect in `client/flutter/lib/shared/data/`.
 - [ ] T012 Implement environment-driven API/worker entry points and container build files in `backend/app/worker.py`, `deploy/docker/Dockerfile.api`, and `deploy/docker/Dockerfile.worker`.
 
 **Checkpoint**: Database, auth, API, event, client transport, and local runtime foundations are usable by all stories.
