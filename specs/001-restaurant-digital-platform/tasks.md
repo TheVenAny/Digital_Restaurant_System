@@ -29,11 +29,11 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - **Flutter setup**: T003 and T004
 - **Runtime setup**: T005 can be authored alongside both setup streams.
 
-- [ ] T001 [P] Create the FastAPI package directories `backend/app/{api,auth,domain,integrations,services,workers}` and test directories `backend/tests/{unit,integration,contract}/`.
-- [ ] T002 [P] Configure Python dependencies and developer commands for FastAPI, Pydantic, SQLAlchemy, PostgreSQL, Redis, and pytest in `backend/pyproject.toml`.
+- [x] T001 [P] Create the FastAPI package directories `backend/app/{api,auth,domain,integrations,services,workers}` and test directories `backend/tests/{unit,integration,contract}/`.
+- [x] T002 [P] Configure Python dependencies and developer commands for FastAPI, Pydantic, SQLAlchemy, PostgreSQL, Redis, and pytest in `backend/pyproject.toml`.
 - [ ] T003 [P] Create Flutter feature directories `client/flutter/lib/{customer,staff,manager,shared}/` and `client/flutter/test/`.
 - [ ] T004 [P] Configure the Flutter app package and REST/WebSocket dependencies in `client/flutter/pubspec.yaml`.
-- [ ] T005 [P] Create the local API, worker, PostgreSQL, and Redis Compose services in `deploy/docker/compose.yaml`; add non-secret development settings to `deploy/docker/.env.example`.
+- [X] T005 [P] Create the local API, worker, PostgreSQL, and Redis Compose services in `deploy/docker/compose.yaml`; add non-secret development settings to `deploy/docker/.env.example`.
 
 ## Phase 2: Foundational
 
