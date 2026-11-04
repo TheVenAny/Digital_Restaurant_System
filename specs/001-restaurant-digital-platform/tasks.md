@@ -99,7 +99,7 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - [ ] T026 [US2] Implement service-request records and `POST /tables/{tableId}/service-requests` in `backend/app/domain/dining/service_requests.py` and `backend/app/api/dining.py`; accept request types `server`, `bill`, or `other`, enforce contract `maxLength: 500` for notes, and keep unclaimed requests open and visible to assigned service staff.
 - [ ] T027 [US2] Implement `GET /tables/{tableId}/bill` and idempotent `POST /tables/{tableId}/bill/checkout` with optional tip in `backend/app/api/dining.py` and `backend/app/services/billing.py`; settle only after confirmed payment.
 - [ ] T028 [US2] Publish table-assignment and open-service-request events in `backend/app/services/dining_events.py`; emit only after the transaction commits and address events to assigned service staff.
-- [ ] T029 [P] [US2] Implement table identification, dine-in menu, table ordering, assistance requests, and bill/tip checkout screens in `client/flutter/lib/customer/dining/`; explain inactive-table or unassigned-service errors and how to contact staff.
+- [X] T029 [P] [US2] Implement table identification, dine-in menu, table ordering, assistance requests, and bill/tip checkout screens in `client/flutter/lib/customer/dining/`; explain inactive-table or unassigned-service errors and how to contact staff.
 - [ ] T030 [US2] Connect dine-in screens to table, bill, and service-request endpoints and live request updates in `client/flutter/lib/customer/dining/` and `client/flutter/lib/shared/data/`.
 
 **Checkpoint**: Table-linked ordering, assistance requests, and optional-tip settlement work independently of online pickup checkout.
