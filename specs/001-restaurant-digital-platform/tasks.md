@@ -47,12 +47,12 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - **Events and containers**: T010 follows persistence setup; T012 wires the completed runtime entry points.
 
 - [x] T006 Implement SQLAlchemy configuration, PostgreSQL session management, and migration scaffolding in `backend/app/db/` and `backend/migrations/`.
-- [x] T007 [P] Implement shared UTC timestamps, IANA time-zone handling, opaque IDs, and money primitives in `backend/app/domain/common.py`; enforce the data-model conventions “Persist timestamps in UTC”, “retain each location's IANA time zone”, and “Store money as integer minor units with an ISO 4217 currency code”.
-- [ ] T008 [P] Implement JWT identity validation and role-plus-location authorization dependencies in `backend/app/auth/`; enforce that “permissions are evaluated for both role and assigned location on every protected operation”.
-- [ ] T009 [P] Implement FastAPI application setup, versioned routing, request validation, explicit domain-error responses, and structured logging in `backend/app/main.py` and `backend/app/api/`.
-- [ ] T010 Implement durable PostgreSQL event/outbox records, post-commit Redis fan-out, and authorized WebSocket subscriptions in `backend/app/events/`; follow `specs/001-restaurant-digital-platform/contracts/websocket-events.md` and keep PostgreSQL authoritative.
+- [X] T007 [P] Implement shared UTC timestamps, IANA time-zone handling, opaque IDs, and money primitives in `backend/app/domain/common.py`; enforce the data-model conventions “Persist timestamps in UTC”, “retain each location's IANA time zone”, and “Store money as integer minor units with an ISO 4217 currency code”.
+- [X] T008 [P] Implement JWT identity validation and role-plus-location authorization dependencies in `backend/app/auth/`; enforce that “permissions are evaluated for both role and assigned location on every protected operation”.
+- [x] T009 [P] Implement FastAPI application setup, versioned routing, request validation, explicit domain-error responses, and structured logging in `backend/app/main.py` and `backend/app/api/`.
+- [X] T010 Implement durable PostgreSQL event/outbox records, post-commit Redis fan-out, and authorized WebSocket subscriptions in `backend/app/events/`; follow `specs/001-restaurant-digital-platform/contracts/websocket-events.md` and keep PostgreSQL authoritative.
 - [X] T011 [P] Implement typed Flutter API configuration, REST and WebSocket clients, and REST reload/recovery after reconnect in `client/flutter/lib/shared/data/`.
-- [ ] T012 Implement environment-driven API/worker entry points and container build files in `backend/app/worker.py`, `deploy/docker/Dockerfile.api`, and `deploy/docker/Dockerfile.worker`.
+- [X] T012 Implement environment-driven API/worker entry points and container build files in `backend/app/worker.py`, `deploy/docker/Dockerfile.api`, and `deploy/docker/Dockerfile.worker`.
 
 **Checkpoint**: Database, auth, API, event, client transport, and local runtime foundations are usable by all stories.
 

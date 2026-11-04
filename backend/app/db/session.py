@@ -18,6 +18,9 @@ SessionLocal = sessionmaker(
 
 def init_db() -> None:
     """Create all mapped tables using the configured engine."""
+    from app.events import models as _event_models
+
+    _ = _event_models
     Base.metadata.create_all(bind=engine)
 
 

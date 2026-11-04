@@ -75,6 +75,7 @@ The server may return a subscription error for invalid input, revoked access, or
 - Emit events only after the corresponding database transaction commits.
 - Include a stable event identifier; clients deduplicate repeated delivery by `eventId`.
 - Preserve event order per resource. Clients tolerate reconnects and duplicate events.
-- On reconnect, client fetches authoritative REST state and may request events after its last event identifier. If replay is unavailable, the server explicitly signals that the client must refresh.
+- Event records and their outbox rows are committed in the same PostgreSQL transaction as the business change. A relay publishes committed outbox records to Redis; failed publications remain pending for retry.
+- On reconnect, client fetches authoritative REST state and may request events after its last event identifier. The server replays from PostgreSQL; if the cursor is unknown, outside the resource scope, or the replay range exceeds the limit, it explicitly signals that the client must refresh.
 - Redis may fan events out between API instances, but event creation and core order state remain durable in PostgreSQL.
-- Expired credentials, revoked staff access, and failed authorization close or revoke affected subscriptions. Never broadcast payment secrets, full contact details, or data outside the caller's permissions.
+- Subscription authorization fails closed when no authorization provider is configured. Expired credentials, revoked staff access, and failed authorization close or revoke affected subscriptions. Never broadcast payment secrets, full contact details, or data outside the caller's permissions.

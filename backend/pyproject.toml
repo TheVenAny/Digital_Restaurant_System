@@ -6,7 +6,6 @@ build-backend = "setuptools.build_meta"
 name = "digital-restaurant-system"
 version = "0.1.0"
 description = "FastAPI backend for the Digital Restaurant System"
-readme = "../README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115.0,<1.0.0",
@@ -15,6 +14,8 @@ dependencies = [
     "alembic>=1.13.0,<2.0.0",
     "psycopg[binary]>=3.2.1,<4.0.0",
     "redis>=5.0.1,<6.0.0",
+    "Babel>=2.15.0,<3.0.0",
+    "PyJWT>=2.9.0,<3.0.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
 ]
 
@@ -29,6 +30,10 @@ dev = [
 [project.scripts]
 api = "uvicorn.main:main"
 worker = "app.worker:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["app*", "migrations*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

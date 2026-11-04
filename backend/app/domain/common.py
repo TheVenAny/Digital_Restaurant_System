@@ -3,10 +3,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
-from typing import Self
+from decimal import Decimal, ROUND_HALF_UP
 from uuid import uuid4
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from babel.core import get_global
 
 __all__ = [
     "Money",
@@ -20,8 +21,9 @@ __all__ = [
     "utc_isoformat",
 ]
 
-_TZ_RE = re.compile(r"^[A-Za-z_]+(?:/[A-Za-z0-9_.-]+)+$")
 _CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+_CURRENCY_CODES = frozenset(get_global("all_currencies"))
+_CURRENCY_FRACTIONS = get_global("currency_fractions")
 
 
 class MoneyError(ValueError):
@@ -56,10 +58,10 @@ def get_iana_timezone(name: str) -> ZoneInfo:
     if not isinstance(name, str) or not name.strip():
         raise ValueError("Time zone name is required.")
     normalized = name.strip()
-    if not _TZ_RE.fullmatch(normalized):
-        raise ValueError(f"Invalid IANA time zone name: {normalized}")
     try:
         return ZoneInfo(normalized)
+    except ValueError as exc:
+        raise ValueError(f"Invalid IANA time zone name: {normalized}") from exc
     except ZoneInfoNotFoundError as exc:
         raise ValueError(f"Unknown IANA time zone: {normalized}") from exc
 
@@ -84,11 +86,9 @@ class Money:
     currency: str
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "currency", self.currency.upper())
-        if not isinstance(self.amount, int):
+        if isinstance(self.amount, bool) or not isinstance(self.amount, int):
             raise TypeError("Money amount must be an integer in minor units.")
-        if not _CURRENCY_RE.fullmatch(self.currency):
-            raise MoneyError(f"Currency code must be a valid ISO 4217 code: {self.currency!r}")
+        object.__setattr__(self, "currency", self._normalize_currency(self.currency))
 
     @classmethod
     def from_major(cls, amount: Decimal | int | float | str, currency: str) -> "Money":
@@ -112,13 +112,18 @@ class Money:
 
     @staticmethod
     def _minor_unit_scale(currency: str) -> int:
+        code = Money._normalize_currency(currency)
+        default = _CURRENCY_FRACTIONS["DEFAULT"]
+        return _CURRENCY_FRACTIONS.get(code, default)[0]
+
+    @staticmethod
+    def _normalize_currency(currency: str) -> str:
+        if not isinstance(currency, str):
+            raise TypeError("Currency code must be a string.")
         code = currency.upper()
-        # The common restaurant payment set uses both 2-digit and 0/3-digit currencies.
-        if code in {"CLP", "JPY", "KRW", "VND", "UGX", "ISK", "MNT", "PYG", "GNF", "RWF"}:
-            return 0
-        if code in {"BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND"}:
-            return 3
-        return 2
+        if not _CURRENCY_RE.fullmatch(code) or code not in _CURRENCY_CODES:
+            raise MoneyError(f"Currency code must be a valid ISO 4217 code: {currency!r}")
+        return code
 
     def to_major(self) -> Decimal:
         """Return the same value as a Decimal in major units."""

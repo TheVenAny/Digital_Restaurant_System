@@ -29,6 +29,8 @@ def test_utc_helpers_normalize_to_utc() -> None:
 def test_iana_timezone_validation() -> None:
     zone = get_iana_timezone("America/Chicago")
     assert zone.key == "America/Chicago"
+    assert get_iana_timezone("UTC").key == "UTC"
+    assert get_iana_timezone("Etc/UTC").key == "Etc/UTC"
 
     with pytest.raises(ValueError):
         get_iana_timezone("Mars/Phobos")
@@ -61,3 +63,12 @@ def test_money_round_trips_major_and_minor_units() -> None:
 
     with pytest.raises(MoneyError):
         Money(100, "US")
+
+    with pytest.raises(MoneyError):
+        Money(100, "ZZZ")
+
+    assert Money.from_major("125", "jpy") == Money(125, "JPY")
+    assert Money.from_major("1.234", "KWD") == Money(1234, "KWD")
+
+    with pytest.raises(TypeError):
+        Money(True, "USD")
