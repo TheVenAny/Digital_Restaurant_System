@@ -167,7 +167,7 @@ final class RestClient {
 
     final token = await _accessTokenProvider?.call();
     if (token != null && token.isNotEmpty) {
-      request.headers.putIfAbsent('Authorization', () => 'Bearer $token');
+      request.headers.putIfAbsent('Authorization', () => 'Bearer ' + token);
     }
     if (body != null) {
       request.headers.putIfAbsent('Content-Type', () => 'application/json');

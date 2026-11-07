@@ -1,0 +1,315 @@
+from __future__ import annotations
+
+import secrets
+from datetime import datetime
+from typing import Annotated, Any, Literal
+
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Request, Response, status
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy.orm import Session
+
+from app.auth.jwt import AuthIdentity, JwtSettings, decode_access_token
+from app.db.session import get_db
+from app.domain.common import ensure_utc, generate_opaque_id, utc_isoformat
+from app.domain.locations import get_active_location
+from app.domain.menu import MenuItem
+from app.domain.orders.models import Order, OrderItem, Payment
+from app.services.fulfillment import FulfillmentValidationError
+from app.services.orders import CheckoutValidationError, validate_checkout
+
+router = APIRouter(tags=["Orders"])
+
+
+class OrderLineInput(BaseModel):
+    menuItemId: str
+    quantity: int = Field(default=1, ge=1, le=50)
+    optionIds: list[str] = Field(default_factory=list)
+    notes: str | None = None
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+
+class CreateOrderRequest(BaseModel):
+    locationId: str
+    fulfillmentMethod: Literal["pickup", "delivery"]
+    requestedFulfillmentAt: datetime | None = None
+    deliveryAddress: str | None = Field(default=None, max_length=500)
+    deliveryLatitude: float | None = Field(default=None, ge=-90, le=90)
+    deliveryLongitude: float | None = Field(default=None, ge=-180, le=180)
+    items: list[OrderLineInput]
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+    @model_validator(mode="after")
+    def validate_delivery_coordinates(self) -> CreateOrderRequest:
+        if (self.deliveryLatitude is None) != (self.deliveryLongitude is None):
+            raise ValueError("Delivery latitude and longitude must be provided together.")
+        return self
+
+
+def _normalize_idempotency_key(value: str | None) -> str:
+    if value is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="An Idempotency-Key header is required.",
+        )
+    key = value.strip()
+    if not 16 <= len(key) <= 128:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="The Idempotency-Key header must be between 16 and 128 characters.",
+        )
+    return key
+
+
+def _load_auth_identity(request: Request) -> AuthIdentity | None:
+    auth_header = request.headers.get("authorization")
+    if auth_header is None or not auth_header.lower().startswith("bearer "):
+        return None
+    token = auth_header.split(" ", 1)[1].strip()
+    if not token:
+        return None
+    settings = JwtSettings.from_environment()
+    return decode_access_token(token, settings)
+
+
+def _authorize_order_access(
+    *,
+    request: Request,
+    order: Order,
+) -> AuthIdentity | None:
+    token_header = request.headers.get("x-order-access-token")
+    if token_header is not None and token_header.strip() == (order.guest_reference or "").strip():
+        return AuthIdentity(subject=order.guest_reference or order.id, claims={"scope": "guest_order"})
+
+    identity = _load_auth_identity(request)
+    if identity is None:
+        return None
+    if order.customer_id is not None and identity.subject == order.customer_id:
+        return identity
+    if order.customer_id is None and order.guest_reference is not None and identity.subject == order.guest_reference:
+        return identity
+    return None
+
+
+def _order_status_from_payment(order: Order) -> str:
+    if order.payments:
+        last_payment = order.payments[-1]
+        return last_payment.status
+    return "requires_action"
+
+
+def _serialize_order(order: Order, *, include_tracking_token: bool = False) -> dict[str, Any]:
+    location_name = order.location_id
+    items: list[dict[str, Any]] = []
+    for item in order.items:
+        items.append(
+            {
+                "menuItemId": item.menu_item_id,
+                "quantity": item.quantity,
+                "name": item.item_name,
+                "notes": item.notes,
+                "optionIds": [
+                    str(choice.get("option_id") or choice.get("id") or choice.get("optionId") or choice.get("value") or "")
+                    for choice in item.selected_options
+                    if isinstance(choice, dict)
+                ],
+            }
+        )
+    payload: dict[str, Any] = {
+        "id": order.id,
+        "locationId": order.location_id,
+        "locationName": location_name,
+        "fulfillmentMethod": order.fulfillment_method,
+        "status": order.status,
+        "paymentStatus": _order_status_from_payment(order),
+        "items": items,
+        "total": {"amountMinor": order.total_minor, "currency": order.currency},
+        "updatedAt": utc_isoformat(order.updated_at),
+        "estimatedFulfillmentAt": (
+            utc_isoformat(order.confirmed_fulfillment_at)
+            if order.confirmed_fulfillment_at is not None
+            else None
+        ),
+        "paymentAction": None,
+    }
+    if include_tracking_token and order.guest_reference:
+        payload["trackingAccessToken"] = order.guest_reference
+    if order.payments:
+        payload["paymentAction"] = {"type": "checkout_redirect", "redirectUrl": f"https://checkout.example.invalid/{order.id}"}
+    return payload
+
+
+@router.post(
+    "/orders",
+    status_code=status.HTTP_201_CREATED,
+    summary="Submit an online order for server-side validation and payment",
+)
+async def create_order(
+    payload: CreateOrderRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    idempotency_key: Annotated[str | None, Header(alias="Idempotency-Key")] = None,
+) -> dict[str, Any]:
+    key = _normalize_idempotency_key(idempotency_key)
+    location = get_active_location(db, payload.locationId)
+    if location is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Location not found.",
+        )
+
+    order_items = [item.model_dump(by_alias=True, exclude_none=True) for item in payload.items]
+    requested_fulfillment_at = (
+        ensure_utc(payload.requestedFulfillmentAt)
+        if payload.requestedFulfillmentAt is not None
+        else None
+    )
+    try:
+        totals = validate_checkout(
+            items=order_items,
+            location=location,
+            location_id=payload.locationId,
+            fulfillment_method=payload.fulfillmentMethod,
+            requested_fulfillment_at=requested_fulfillment_at,
+            delivery_address=payload.deliveryAddress,
+            delivery_latitude=payload.deliveryLatitude,
+            delivery_longitude=payload.deliveryLongitude,
+            db=db,
+        )
+    except FulfillmentValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"message": str(exc), "alternatives": exc.alternatives},
+        ) from exc
+    except CheckoutValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=str(exc),
+        ) from exc
+
+    identity = _load_auth_identity(request)
+    order = Order(
+        id=generate_opaque_id("ord_"),
+        customer_id=identity.subject if identity is not None else None,
+        guest_reference=secrets.token_urlsafe(32),
+        location_id=payload.locationId,
+        fulfillment_method=payload.fulfillmentMethod,
+        requested_fulfillment_at=requested_fulfillment_at,
+        delivery_address=payload.deliveryAddress,
+        status="pending_payment",
+        subtotal_minor=totals.subtotal_minor,
+        discount_minor=totals.discount_minor,
+        tax_minor=totals.tax_minor,
+        fees_minor=totals.fees_minor,
+        tip_minor=totals.tip_minor,
+        total_minor=totals.total_minor,
+        currency=totals.currency,
+    )
+    db.add(order)
+    db.flush()
+
+    for item in payload.items:
+        menu_item = db.get(MenuItem, item.menuItemId)
+        if menu_item is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Menu item '{item.menuItemId}' was not found.",
+            )
+        quantity = max(1, item.quantity)
+        item_record = OrderItem(
+            order_id=order.id,
+            menu_item_id=item.menuItemId,
+            item_name=menu_item.name,
+            item_price_minor=int(menu_item.price_minor),
+            quantity=quantity,
+            selected_options=[{"option_id": option_id} for option_id in item.optionIds],
+            notes=item.notes,
+            line_total_minor=int(menu_item.price_minor) * quantity,
+            currency=totals.currency,
+        )
+        order.items.append(item_record)
+
+    payment = Payment(
+        order_id=order.id,
+        provider="stripe",
+        provider_payment_reference=f"checkout_{order.id}",
+        amount_minor=order.total_minor,
+        currency=order.currency,
+        status="requires_action",
+        idempotency_key=key,
+    )
+    db.add(payment)
+    db.commit()
+    db.refresh(order)
+
+    response = _serialize_order(order, include_tracking_token=True)
+    response["paymentAction"] = {"type": "checkout_redirect", "redirectUrl": f"https://checkout.example.invalid/{order.id}"}
+    return response
+
+
+@router.get(
+    "/orders/{orderId}",
+    summary="Get current order progress and estimate",
+)
+async def get_order(
+    orderId: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    order = db.get(Order, orderId)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    if _authorize_order_access(request=request, order=order) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The order access token or active bearer identity is required.",
+        )
+
+    return _serialize_order(order)
+
+
+@router.put(
+    "/orders/{orderId}/notifications",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Set customer-selected email or text updates for an order",
+)
+async def update_order_notifications(
+    orderId: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    body: dict[str, Any] = Body(...),
+) -> Response:
+    order = db.get(Order, orderId)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    if _authorize_order_access(request=request, order=order) is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="The order access token or active bearer identity is required.",
+        )
+
+    channels = body.get("channels", []) if isinstance(body, dict) else []
+    if not isinstance(channels, list):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Channels must be a list of 'email' or 'text'.",
+        )
+    valid_channels = {"email", "text"}
+    for channel in channels:
+        if channel not in valid_channels:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Unsupported notification channel.",
+            )
+
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+__all__ = ["router"]

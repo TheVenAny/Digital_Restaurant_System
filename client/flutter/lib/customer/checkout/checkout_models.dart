@@ -20,6 +20,32 @@ final class CheckoutLine {
     this.notes,
   }) : assert(quantity > 0);
 
+  factory CheckoutLine.fromJson(Map<String, Object?> json) {
+    final menuItemId = json['menuItemId'];
+    final name = json['name'];
+    final quantity = json['quantity'];
+    final lineTotal = json['lineTotal'];
+    final selectedOptions = json['selectedOptions'];
+    if (menuItemId is! String ||
+        menuItemId.isEmpty ||
+        name is! String ||
+        quantity is! int ||
+        quantity < 1 ||
+        lineTotal is! Map) {
+      throw const FormatException('Invalid checkout line');
+    }
+    return CheckoutLine(
+      menuItemId: menuItemId,
+      name: name,
+      quantity: quantity,
+      lineTotal: MenuMoney.fromJson(Map<String, Object?>.from(lineTotal)),
+      selectedOptions: selectedOptions is List
+          ? selectedOptions.whereType<String>().toList(growable: false)
+          : const [],
+      notes: json['notes'] as String?,
+    );
+  }
+
   final String menuItemId;
   final String name;
   final int quantity;
@@ -37,6 +63,26 @@ final class CheckoutTotals {
     required this.total,
     this.discount,
   });
+
+  factory CheckoutTotals.fromJson(Map<String, Object?> json) {
+    final subtotal = json['subtotal'];
+    final tax = json['tax'];
+    final fees = json['fees'];
+    final total = json['total'];
+    if (subtotal is! Map || tax is! Map || fees is! Map || total is! Map) {
+      throw const FormatException('Invalid checkout totals');
+    }
+    final discount = json['discount'];
+    return CheckoutTotals(
+      subtotal: MenuMoney.fromJson(Map<String, Object?>.from(subtotal)),
+      tax: MenuMoney.fromJson(Map<String, Object?>.from(tax)),
+      fees: MenuMoney.fromJson(Map<String, Object?>.from(fees)),
+      total: MenuMoney.fromJson(Map<String, Object?>.from(total)),
+      discount: discount is Map
+          ? MenuMoney.fromJson(Map<String, Object?>.from(discount))
+          : null,
+    );
+  }
 
   final MenuMoney subtotal;
   final MenuMoney tax;
@@ -56,6 +102,44 @@ final class CheckoutViewData {
     this.deliveryAddress,
     this.validationMessage,
   });
+
+  factory CheckoutViewData.fromJson(Map<String, Object?> json) {
+    final locationId = json['locationId'];
+    final locationName = json['locationName'];
+    final fulfillmentMethod = json['fulfillmentMethod'];
+    final lines = json['lines'];
+    final totals = json['totals'];
+    if (locationId is! String ||
+        locationName is! String ||
+        fulfillmentMethod is! String ||
+        lines is! List ||
+        totals is! Map) {
+      throw const FormatException('Invalid checkout payload');
+    }
+    final requestedAt = json['requestedFulfillmentAt'];
+    final deliveryAddress = json['deliveryAddress'];
+    final validationMessage = json['validationMessage'];
+    return CheckoutViewData(
+      locationId: locationId,
+      locationName: locationName,
+      fulfillmentMethod: CheckoutFulfillmentMethod.values.firstWhere(
+        (method) => method.wireName == fulfillmentMethod,
+        orElse: () => throw const FormatException('Unknown fulfillment method'),
+      ),
+      lines: lines
+          .map(
+            (line) =>
+                CheckoutLine.fromJson(Map<String, Object?>.from(line as Map)),
+          )
+          .toList(growable: false),
+      totals: CheckoutTotals.fromJson(Map<String, Object?>.from(totals)),
+      requestedFulfillmentAt: requestedAt is String
+          ? DateTime.tryParse(requestedAt)?.toUtc()
+          : null,
+      deliveryAddress: deliveryAddress is String ? deliveryAddress : null,
+      validationMessage: validationMessage is String ? validationMessage : null,
+    );
+  }
 
   final String locationId;
   final String locationName;
@@ -77,7 +161,19 @@ enum HostedPaymentState {
   paid,
   failed,
   cancelled,
-  unknown,
+  unknown;
+
+  static HostedPaymentState fromWireName(String value) {
+    return switch (value) {
+      'requires_action' ||
+      'requiresAction' => HostedPaymentState.requiresAction,
+      'verifying' => HostedPaymentState.verifying,
+      'paid' => HostedPaymentState.paid,
+      'failed' => HostedPaymentState.failed,
+      'cancelled' => HostedPaymentState.cancelled,
+      _ => HostedPaymentState.unknown,
+    };
+  }
 }
 
 /// Customer-safe state returned around a hosted payment handoff.
@@ -88,6 +184,22 @@ final class HostedPaymentViewData {
     this.redirectUri,
     this.detail,
   });
+
+  factory HostedPaymentViewData.fromJson(Map<String, Object?> json) {
+    final orderId = json['orderId'];
+    final state = json['state'];
+    final redirectUri = json['redirectUri'];
+    final detail = json['detail'];
+    if (orderId is! String || orderId.isEmpty || state is! String) {
+      throw const FormatException('Invalid hosted payment payload');
+    }
+    return HostedPaymentViewData(
+      orderId: orderId,
+      state: HostedPaymentState.fromWireName(state),
+      redirectUri: redirectUri is String ? Uri.tryParse(redirectUri) : null,
+      detail: detail is String ? detail : null,
+    );
+  }
 
   final String orderId;
   final HostedPaymentState state;

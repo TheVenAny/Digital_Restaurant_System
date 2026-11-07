@@ -1,4 +1,5 @@
 export 'checkout/checkout.dart';
+export 'customer_api.dart';
 export 'customer_browse_flow.dart';
 export 'dining/dining.dart';
 export 'locations/locations.dart';

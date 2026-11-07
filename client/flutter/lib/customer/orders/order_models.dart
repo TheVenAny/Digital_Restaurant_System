@@ -78,6 +78,18 @@ final class PrivateOrderAccess {
     );
   }
 
+  factory PrivateOrderAccess.fromJson(Map<String, Object?> json) {
+    final orderId = json['orderId'];
+    final trackingAccessToken = json['trackingAccessToken'];
+    if (orderId is! String || trackingAccessToken is! String) {
+      throw const FormatException('Invalid private order access payload');
+    }
+    return PrivateOrderAccess(
+      orderId: orderId,
+      trackingAccessToken: trackingAccessToken,
+    );
+  }
+
   const PrivateOrderAccess._({
     required this.orderId,
     required this.trackingAccessToken,

@@ -29,9 +29,10 @@
 ### Location
 
 - `id`, name, type (`restaurant` or `food_truck`), time zone, address or current coordinates, service area, contact details, active state.
-- Related service modes (`dine_in`, `pickup`, `delivery`) and location-specific hours/capacity rules.
+- Related service modes (`dine_in`, `pickup`, `delivery`) and location-specific hours/capacity rules. Delivery uses a configured radius in kilometers around the location and requires destination coordinates with the submitted address. Scheduled orders use weekly local-time opening intervals such as `{"monday":[{"open":"09:00","close":"17:00"}]}` and 15-minute slots; a nullable per-slot capacity means no configured cap.
 - Truck operational state includes last confirmed coordinates, `location_updated_at`, service availability, and availability update time.
 - Validation: a truck display is stale when its latest location update is older than 15 minutes. A stale truck cannot be represented as currently confirmed for a new order.
+- Validation: delivery and scheduled-order checks fail closed when the required radius or operating hours are not configured. Delivery is rejected if the address or coordinates are missing or outside the configured radius.
 
 ### MenuItem, MenuOption, MenuItemLocation, MenuIngredient
 
