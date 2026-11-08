@@ -1,3 +1,4 @@
+from app.services.billing import BillingError, TableBill, checkout_table_bill, get_table_bill
 from app.services.orders import (
     CheckoutLineItem,
     CheckoutValidationError,
@@ -7,9 +8,13 @@ from app.services.orders import (
 )
 
 __all__ = [
+    "BillingError",
     "CheckoutLineItem",
     "CheckoutValidationError",
     "OrderTotals",
+    "TableBill",
     "calculate_order_totals",
+    "checkout_table_bill",
+    "get_table_bill",
     "validate_checkout",
 ]

@@ -351,7 +351,7 @@ def validate_fulfillment(
     now = ensure_utc(at or utcnow())
     if getattr(location, "active", True) is False:
         raise FulfillmentValidationError("Selected location is not active.")
-    if fulfillment_method not in {"pickup", "delivery"}:
+    if fulfillment_method not in {"pickup", "delivery", "dine_in"}:
         raise FulfillmentValidationError("Unsupported fulfillment method.")
     if current_service_availability(location, at=now) != "open":
         alternatives = _location_alternatives(

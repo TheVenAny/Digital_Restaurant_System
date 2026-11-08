@@ -10,6 +10,7 @@ class DiningServiceRequestScreen extends StatefulWidget {
     this.isSubmitting = false,
     this.successMessage,
     this.errorMessage,
+    this.updates,
     super.key,
   });
 
@@ -18,6 +19,7 @@ class DiningServiceRequestScreen extends StatefulWidget {
   final bool isSubmitting;
   final String? successMessage;
   final String? errorMessage;
+  final Stream<DiningServiceRequestUpdate>? updates;
 
   @override
   State<DiningServiceRequestScreen> createState() =>
@@ -122,6 +124,24 @@ class _DiningServiceRequestScreenState
                         icon: Icons.error_outline,
                         message: error,
                         isError: true,
+                      ),
+                    ],
+                    if (widget.updates case final updates?) ...[
+                      const SizedBox(height: 10),
+                      StreamBuilder<DiningServiceRequestUpdate>(
+                        stream: updates,
+                        builder: (context, snapshot) {
+                          final update = snapshot.data;
+                          if (update == null ||
+                              update.tableId != widget.session.tableId) {
+                            return const SizedBox.shrink();
+                          }
+                          return _ResultMessage(
+                            icon: Icons.sync,
+                            message: update.statusMessage,
+                            isError: false,
+                          );
+                        },
                       ),
                     ],
                     const SizedBox(height: 16),

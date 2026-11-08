@@ -4,6 +4,7 @@ enum ApiResourceKind {
   order('order'),
   staffQueue('staff_queue'),
   serviceRequests('service_requests'),
+  serviceRequest('service_request'),
   locationOperations('location_operations');
 
   const ApiResourceKind(this.wireName);
@@ -19,29 +20,45 @@ enum ApiResourceKind {
 }
 
 final class ApiResource {
-  const ApiResource({required this.kind, required this.id});
+  const ApiResource({required this.kind, required this.id, this.locationId});
 
   factory ApiResource.fromJson(JsonObject json) {
     final kind = json['kind'];
     final id = json['id'];
+    final locationId = json['locationId'];
     if (kind is! String || id is! String || id.isEmpty) {
       throw const FormatException('Invalid event resource');
     }
-    return ApiResource(kind: ApiResourceKind.fromWireName(kind), id: id);
+    if (locationId != null && locationId is! String) {
+      throw const FormatException('Invalid event resource location');
+    }
+    return ApiResource(
+      kind: ApiResourceKind.fromWireName(kind),
+      id: id,
+      locationId: locationId as String?,
+    );
   }
 
   final ApiResourceKind kind;
   final String id;
+  final String? locationId;
 
-  JsonObject toJson() => {'kind': kind.wireName, 'id': id};
+  JsonObject toJson() => {
+    'kind': kind.wireName,
+    'id': id,
+    if (locationId != null) 'locationId': locationId,
+  };
 
   @override
   bool operator ==(Object other) {
-    return other is ApiResource && other.kind == kind && other.id == id;
+    return other is ApiResource &&
+        other.kind == kind &&
+        other.id == id &&
+        other.locationId == locationId;
   }
 
   @override
-  int get hashCode => Object.hash(kind, id);
+  int get hashCode => Object.hash(kind, id, locationId);
 }
 
 final class ApiEvent {

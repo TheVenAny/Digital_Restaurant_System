@@ -60,11 +60,12 @@ The server may return a subscription error for invalid input, revoked access, or
 
 | Event type | Audience | Data |
 |---|---|---|
+| `table.assignment_changed` | The assigned service staff member | Table identifier and label, assignment identifier, staff member, and assignment status |
 | `order.created` | Authorized location staff | Order identifier, fulfillment method, due time |
 | `order.status_changed` | Order customer and authorized location staff | Current status and optional revised estimate |
 | `order.payment_changed` | Order customer and authorized location staff as appropriate | Payment outcome, not card data |
 | `order.availability_changed` | Affected customer and authorized staff | Changed item/time and available next action |
-| `service_request.created` | Assigned service staff | Table identifier, request type, created time |
+| `service_request.created` | Assigned service staff | Request and table identifiers, request type, open status, and created time |
 | `service_request.updated` | Customer at the table and assigned service staff | Request state and responsible staff where appropriate |
 | `inventory.low_stock` | Authorized managers for the location | Ingredient, location, remaining quantity, threshold |
 | `location.availability_changed` | Customers viewing the location and authorized staff | Service availability and updated time |
@@ -73,6 +74,8 @@ The server may return a subscription error for invalid input, revoked access, or
 ## Delivery and Recovery Rules
 
 - Emit events only after the corresponding database transaction commits.
+- Table-assignment and new service-request records are written to the event ledger and outbox in the same transaction as the assignment or request. The outbox relay publishes them only after commit.
+- Service-request subscriptions remain location-authorized, and assignment/request events are delivered only when their `recipientStaffId` matches the authenticated staff identity.
 - Include a stable event identifier; clients deduplicate repeated delivery by `eventId`.
 - Preserve event order per resource. Clients tolerate reconnects and duplicate events.
 - Event records and their outbox rows are committed in the same PostgreSQL transaction as the business change. A relay publishes committed outbox records to Redis; failed publications remain pending for retry.

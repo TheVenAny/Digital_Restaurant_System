@@ -73,4 +73,31 @@ void main() {
     await tester.tap(find.text('Continue to secure payment'));
     expect(selectedTip?.formatted, r'$2.00');
   });
+
+  testWidgets('shows service-request status updates for the active table', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DiningServiceRequestScreen(
+          session: session,
+          onSubmit: (_) {},
+          updates: Stream.value(
+            const DiningServiceRequestUpdate(
+              eventType: 'service_request.updated',
+              tableId: 'table-1',
+              requestId: 'request-1',
+              status: 'claimed',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.text('A staff member has claimed your request.'),
+      findsOneWidget,
+    );
+  });
 }

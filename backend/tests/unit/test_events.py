@@ -373,6 +373,55 @@ def test_location_subscription_is_scoped_to_authorized_location() -> None:
     ]
 
 
+def test_dining_events_are_delivered_only_to_assigned_staff() -> None:
+    manager = WebSocketSubscriptionManager()
+    assigned_identity = AuthIdentity(subject="staff-1", claims={})
+    other_identity = AuthIdentity(subject="staff-2", claims={})
+    assigned_websocket = FakeWebSocket()
+    other_websocket = FakeWebSocket()
+
+    async def authorizer(
+        actor: AuthIdentity, kind: str, resource_id: str, location_id: str | None
+    ) -> bool:
+        return location_id == "loc-1"
+
+    async def run() -> None:
+        for index, (identity, websocket) in enumerate(
+            (
+                (assigned_identity, assigned_websocket),
+                (other_identity, other_websocket),
+            )
+        ):
+            await manager.subscribe(
+                websocket,
+                identity,
+                {
+                    "requestId": f"dining-{index}",
+                    "resource": {"kind": "service_requests", "id": "loc-1"},
+                },
+                authorizer=authorizer,
+            )
+
+        for event_type in ("table.assignment_changed", "service_request.created"):
+            await manager.broadcast(
+                EventEnvelope(
+                    event_id=f"{event_type}-1",
+                    event_type=event_type,
+                    occurred_at=datetime.now(UTC),
+                    resource=ResourceRef("table", "table-1", "loc-1"),
+                    data={"recipientStaffId": "staff-1"},
+                )
+            )
+
+        assert [event["eventType"] for event in assigned_websocket.messages] == [
+            "table.assignment_changed",
+            "service_request.created",
+        ]
+        assert other_websocket.messages == []
+
+    asyncio.run(run())
+
+
 def test_websocket_endpoint_authenticates_and_accepts_authorized_subscription(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

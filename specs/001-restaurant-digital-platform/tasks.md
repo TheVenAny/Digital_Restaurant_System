@@ -93,13 +93,13 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - **Dine-in client**: T029 can proceed against the published API contract while backend work is underway.
 - **Integration**: T030 follows the dining endpoints and client workflow.
 
-- [ ] T024 [P] [US2] Implement dining-table, active-session, and staff-assignment records in `backend/app/domain/dining/tables.py`; require an active table/session for table orders and assistance requests.
-- [ ] T025 [US2] Implement `POST /tables/{tableId}/orders` in `backend/app/api/dining.py`; link orders to the active table and preserve item, price, and option snapshots.
-- [ ] T026 [US2] Implement service-request records and `POST /tables/{tableId}/service-requests` in `backend/app/domain/dining/service_requests.py` and `backend/app/api/dining.py`; accept request types `server`, `bill`, or `other`, enforce contract `maxLength: 500` for notes, and keep unclaimed requests open and visible to assigned service staff.
-- [ ] T027 [US2] Implement `GET /tables/{tableId}/bill` and idempotent `POST /tables/{tableId}/bill/checkout` with optional tip in `backend/app/api/dining.py` and `backend/app/services/billing.py`; settle only after confirmed payment.
-- [ ] T028 [US2] Publish table-assignment and open-service-request events in `backend/app/services/dining_events.py`; emit only after the transaction commits and address events to assigned service staff.
+- [x] T024 [P] [US2] Implement dining-table, active-session, and staff-assignment records in `backend/app/domain/dining/tables.py`; require an active table/session for table orders and assistance requests.
+- [X] T025 [US2] Implement `POST /tables/{tableId}/orders` in `backend/app/api/dining.py`; link orders to the active table and preserve item, price, and option snapshots.
+- [X] T026 [US2] Implement service-request records and `POST /tables/{tableId}/service-requests` in `backend/app/domain/dining/service_requests.py` and `backend/app/api/dining.py`; accept request types `server`, `bill`, or `other`, enforce contract `maxLength: 500` for notes, and keep unclaimed requests open and visible to assigned service staff.
+- [X] T027 [US2] Implement `GET /tables/{tableId}/bill` and idempotent `POST /tables/{tableId}/bill/checkout` with optional tip in `backend/app/api/dining.py` and `backend/app/services/billing.py`; settle only after confirmed payment.
+- [X] T028 [US2] Publish table-assignment and open-service-request events in `backend/app/services/dining_events.py`; emit only after the transaction commits and address events to assigned service staff.
 - [X] T029 [P] [US2] Implement table identification, dine-in menu, table ordering, assistance requests, and bill/tip checkout screens in `client/flutter/lib/customer/dining/`; explain inactive-table or unassigned-service errors and how to contact staff.
-- [ ] T030 [US2] Connect dine-in screens to table, bill, and service-request endpoints and live request updates in `client/flutter/lib/customer/dining/` and `client/flutter/lib/shared/data/`.
+- [X] T030 [US2] Connect dine-in screens to table, bill, and service-request endpoints and live request updates in `client/flutter/lib/customer/dining/` and `client/flutter/lib/shared/data/`.
 
 **Checkpoint**: Table-linked ordering, assistance requests, and optional-tip settlement work independently of online pickup checkout.
 

@@ -244,7 +244,7 @@ class EventStore:
     def _event_prefixes(resource_kind: str) -> tuple[str, ...]:
         prefixes = {
             "staff_queue": ("order.",),
-            "service_requests": ("service_request.",),
+            "service_requests": ("service_request.", "table.assignment_changed"),
             "location_operations": ("location.", "inventory."),
         }
         try:

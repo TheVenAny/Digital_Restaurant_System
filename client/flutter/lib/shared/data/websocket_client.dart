@@ -241,8 +241,16 @@ final class RecoveringWebSocketClient {
       if (_eventIdOrder.length > _deduplicationWindow) {
         _recentEventIds.remove(_eventIdOrder.removeFirst());
       }
-      if (_resources.containsKey(event.resource)) {
-        _resources[event.resource] = event.eventId;
+      for (final resource in _resources.keys.toList(growable: false)) {
+        final matches =
+            resource == event.resource ||
+            (resource.kind == ApiResourceKind.serviceRequests &&
+                event.eventType.startsWith('service_request.') &&
+                event.resource.locationId ==
+                    (resource.locationId ?? resource.id));
+        if (matches) {
+          _resources[resource] = event.eventId;
+        }
       }
       _eventController.add(event);
     } on Object catch (error) {

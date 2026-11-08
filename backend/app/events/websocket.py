@@ -140,6 +140,10 @@ class WebSocketSubscriptionManager:
         self._subscriptions.pop(subscription_id)
         return True
 
+    def matches_subscription(self, subscription_id: str, envelope: EventEnvelope) -> bool:
+        subscription = self._subscriptions.get(subscription_id)
+        return subscription is not None and self._matches(subscription, envelope)
+
     async def broadcast(self, envelope: EventEnvelope) -> None:
         for subscription in list(self._subscriptions.values()):
             if not self._matches(subscription, envelope):
@@ -234,7 +238,10 @@ class WebSocketSubscriptionManager:
         if subscription.resource_kind == "staff_queue":
             return resource.kind == "order" and envelope.event_type.startswith("order.")
         if subscription.resource_kind == "service_requests":
-            return envelope.event_type.startswith("service_request.")
+            if not envelope.event_type.startswith(("service_request.", "table.assignment_changed")):
+                return False
+            recipient_staff_id = envelope.data.get("recipientStaffId")
+            return recipient_staff_id is None or recipient_staff_id == subscription.identity.subject
         if subscription.resource_kind == "location_operations":
             return envelope.event_type.startswith(("location.", "inventory."))
         return False
@@ -327,9 +334,11 @@ async def events_websocket_endpoint(websocket: WebSocket) -> None:
                                     after_event_id=after_event_id,
                                 )
                             for event in replay:
-                                if not await manager.reauthorize(
-                                    response["subscriptionId"]
+                                if not manager.matches_subscription(
+                                    response["subscriptionId"], event
                                 ):
+                                    continue
+                                if not await manager.reauthorize(response["subscriptionId"]):
                                     break
                                 await websocket.send_json(event.to_dict())
                         except ReplayUnavailable as exc:
