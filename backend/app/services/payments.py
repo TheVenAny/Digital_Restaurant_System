@@ -11,6 +11,10 @@ from sqlalchemy.orm import Session
 from app.domain.orders.models import Order, OrderStatusUpdate, Payment
 from app.domain.orders.webhooks import ProcessedPaymentWebhook
 from app.integrations.payments import PaymentGateway
+from app.services.operational_events import (
+    publish_order_payment_changed_event,
+    publish_order_status_changed_event,
+)
 
 
 class PaymentWebhookError(ValueError):
@@ -104,10 +108,11 @@ def process_payment_webhook(
                 raise PaymentWebhookError("Payment amount or currency does not match the order.")
 
             previous_payment_status = payment.status
+            previous_order_status = order.status
+            
             if payment_status == "paid":
                 payment.status = "paid"
                 if order.status == "pending_payment":
-                    previous_order_status = order.status
                     order.status = "accepted"
                     order.status_updates.append(
                         OrderStatusUpdate(
@@ -130,6 +135,13 @@ def process_payment_webhook(
                         **(outcome.get("provider_metadata") or {}),
                     }
                 )
+                # Publish payment_changed event
+                publish_order_payment_changed_event(db, order)
+            
+            # If order status changed, publish order status_changed event
+            if order.status != previous_order_status:
+                publish_order_status_changed_event(db, order, previous_order_status)
+        
         return True
     except IntegrityError:
         db.rollback()

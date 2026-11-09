@@ -15,6 +15,7 @@ from app.domain.locations import get_active_location
 from app.domain.menu import MenuItem
 from app.domain.orders.models import Order, OrderItem, Payment
 from app.services.fulfillment import FulfillmentValidationError
+from app.services.operational_events import publish_order_created_event
 from app.services.orders import CheckoutValidationError, validate_checkout
 
 router = APIRouter(tags=["Orders"])
@@ -238,6 +239,10 @@ async def create_order(
         idempotency_key=key,
     )
     db.add(payment)
+    
+    # Publish event for order creation
+    publish_order_created_event(db, order)
+    
     db.commit()
     db.refresh(order)
 
