@@ -14,8 +14,38 @@ typedef RestReload = Future<void> Function(Set<ApiResource> resources);
 
 enum LiveConnectionState { disconnected, connecting, connected, reconnecting }
 
+abstract interface class LiveEventClient {
+  Stream<ApiEvent> get events;
+  Stream<Object> get errors;
+  Future<void> connect();
+  void subscribe(ApiResource resource, {String? afterEventId});
+  void unsubscribe(ApiResource resource);
+}
+
+final class SubscriptionRejectedException implements Exception {
+  const SubscriptionRejectedException({
+    required this.code,
+    required this.message,
+    this.resource,
+  });
+
+  final String code;
+  final String message;
+  final ApiResource? resource;
+
+  bool get isAccessRevoked => const {
+    'access_revoked',
+    'forbidden',
+    'grant_revoked',
+    'unauthorized',
+  }.contains(code);
+
+  @override
+  String toString() => 'SubscriptionRejectedException($code): $message';
+}
+
 /// WebSocket client that treats REST as authoritative after every reconnect.
-final class RecoveringWebSocketClient {
+final class RecoveringWebSocketClient implements LiveEventClient {
   RecoveringWebSocketClient({
     required ApiConfig config,
     required RestReload reloadFromRest,
@@ -229,7 +259,8 @@ final class RecoveringWebSocketClient {
       final message = Map<String, Object?>.from(decoded);
 
       if (_handleSubscriptionAcknowledgement(message) ||
-          _handleReplayUnavailable(message)) {
+          _handleReplayUnavailable(message) ||
+          _handleSubscriptionRejection(message)) {
         return;
       }
 
@@ -290,6 +321,44 @@ final class RecoveringWebSocketClient {
     }
     _resources[resource] = null;
     unawaited(_reloadAfterReplayFailure(resource));
+    return true;
+  }
+
+  bool _handleSubscriptionRejection(JsonObject message) {
+    if (message['type'] != 'subscription_error') {
+      return false;
+    }
+    final requestId = message['requestId'];
+    ApiResource? resource;
+    final resourceValue = message['resource'];
+    if (resourceValue is Map) {
+      resource = ApiResource.fromJson(Map<String, Object?>.from(resourceValue));
+    } else if (requestId is String) {
+      resource = _pendingSubscriptionRequests[requestId];
+    }
+    if (requestId is String) {
+      _pendingSubscriptionRequests.remove(requestId);
+    }
+    if (resource != null) {
+      _resources.remove(resource);
+      _serverSubscriptionIds.remove(resource);
+      _pendingSubscriptionRequests.removeWhere(
+        (_, pendingResource) => pendingResource == resource,
+      );
+    }
+    final code = message['code'] is String
+        ? message['code']! as String
+        : 'subscription_rejected';
+    final detail = message['message'] is String
+        ? message['message']! as String
+        : 'Live subscription was rejected';
+    _errorController.add(
+      SubscriptionRejectedException(
+        code: code,
+        message: detail,
+        resource: resource,
+      ),
+    );
     return true;
   }
 

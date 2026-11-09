@@ -122,9 +122,9 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - [X] T034 [P] [US3] Implement manager menu, price, hours, service-mode, and capacity updates through `PUT /manager/locations/{locationId}/menu` and `PATCH /manager/locations/{locationId}/operations` in `backend/app/api/management/menu.py` and `backend/app/api/management/operations.py`.
 - [X] T035 [P] [US3] Implement truck coordinate and service-availability updates through `PUT /manager/locations/{locationId}/position` in `backend/app/api/management/truck_position.py`; mark location stale after 15 minutes and do not present stale coordinates as confirmed for a new order.
 - [X] T036 [US3] Publish authorized order, location-availability, and truck-position changes through `backend/app/services/operational_events.py`; preserve event IDs, per-resource order, post-commit publication, and REST recovery.
-- [ ] T037 [P] [US3] Implement staff queue, kitchen status/estimate updates, and phone/in-person order entry in `client/flutter/lib/staff/orders/`.
-- [ ] T038 [P] [US3] Implement manager and staff tablet views for table assignments, service requests, location operations, and truck position updates in `client/flutter/lib/staff/` and `client/flutter/lib/manager/`.
-- [ ] T039 [US3] Connect staff and manager views to location-scoped APIs and authorized live events in `client/flutter/lib/staff/`, `client/flutter/lib/manager/`, and `client/flutter/lib/shared/data/`; verify status propagation, access denial, and revoked-subscription behavior.
+- [X] T037 [P] [US3] Implement staff queue, kitchen status/estimate updates, and phone/in-person order entry in `client/flutter/lib/staff/orders/`.
+- [X] T038 [P] [US3] Implement manager and staff tablet views for table assignments, service requests, location operations, and truck position updates in `client/flutter/lib/staff/` and `client/flutter/lib/manager/`.
+- [X] T039 [US3] Connect staff and manager views to location-scoped APIs and authorized live events in `client/flutter/lib/staff/`, `client/flutter/lib/manager/`, and `client/flutter/lib/shared/data/`; verify status propagation, access denial, and revoked-subscription behavior.
 
 **Checkpoint**: Authorized staff at each location can manage routed orders; managers can update staff grants and location operations.
 
