@@ -297,6 +297,15 @@ def validate_checkout(
                 )
 
         _validate_option_cardinality(menu_item, line_item)
+        
+        if db is not None and location_id is not None:
+            from app.domain.menu import check_menu_item_available_at_location
+
+            if not check_menu_item_available_at_location(db, line_item.menu_item_id, location_id):
+                raise CheckoutValidationError(
+                    f"Menu item '{line_item.menu_item_id}' is unavailable due to insufficient ingredient stock at the selected location."
+                )
+
 
     return calculate_order_totals(
         normalized_items,

@@ -67,6 +67,29 @@ class MenuItemLocation(Base):
     currency: Mapped[str | None] = mapped_column(String(3))
 
 
+class MenuIngredient(Base):
+    """Defines the quantity of an ingredient consumed by a menu item."""
+
+    __tablename__ = "menu_ingredients"
+    __table_args__ = (
+        CheckConstraint("quantity > 0", name="ck_menu_ingredients_quantity_positive"),
+    )
+
+    menu_item_id: Mapped[str] = mapped_column(
+        ForeignKey("menu_items.id", ondelete="CASCADE"), primary_key=True
+    )
+    ingredient_id: Mapped[str] = mapped_column(
+        ForeignKey("ingredients.id", ondelete="CASCADE"), primary_key=True
+    )
+    quantity: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    def __repr__(self) -> str:
+        return (
+            f"MenuIngredient(menu_item={self.menu_item_id!r}, "
+            f"ingredient={self.ingredient_id!r}, quantity={self.quantity})"
+        )
+
+
 def get_location_menu(db: Session, location_id: str) -> list[tuple[MenuItem, MenuItemLocation]]:
     statement = (
         select(MenuItem, MenuItemLocation)
@@ -80,4 +103,44 @@ def get_location_menu(db: Session, location_id: str) -> list[tuple[MenuItem, Men
     return list(db.execute(statement).all())
 
 
-__all__ = ["MenuItem", "MenuItemLocation", "get_location_menu"]
+def get_menu_ingredients(db: Session, menu_item_id: str) -> list[tuple[MenuIngredient, Any]]:
+    """Fetch all ingredients consumed by a menu item, with their details."""
+    from app.domain.inventory import Ingredient
+
+    statement = (
+        select(MenuIngredient, Ingredient)
+        .join(Ingredient, Ingredient.id == MenuIngredient.ingredient_id)
+        .where(MenuIngredient.menu_item_id == menu_item_id)
+        .order_by(MenuIngredient.ingredient_id)
+    )
+    return list(db.execute(statement).all())
+
+
+def check_menu_item_available_at_location(
+    db: Session, menu_item_id: str, location_id: str
+) -> bool:
+    """
+    Check if a menu item is available at a location, considering both
+    menu_item_locations record and ingredient availability.
+    """
+    from app.domain.inventory import get_inventory_balance
+
+    mil = db.scalar(
+        select(MenuItemLocation).where(
+            MenuItemLocation.menu_item_id == menu_item_id,
+            MenuItemLocation.location_id == location_id,
+        )
+    )
+    if mil is None or not mil.available:
+        return False
+
+    menu_ingredients = get_menu_ingredients(db, menu_item_id)
+    for menu_ingredient, _ingredient in menu_ingredients:
+        balance = get_inventory_balance(db, menu_ingredient.ingredient_id, location_id)
+        if balance is None or balance.quantity < menu_ingredient.quantity:
+            return False
+
+    return True
+
+
+__all__ = ["MenuItem", "MenuItemLocation", "MenuIngredient", "get_location_menu", "get_menu_ingredients", "check_menu_item_available_at_location"]

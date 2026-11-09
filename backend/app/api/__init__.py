@@ -4,6 +4,7 @@ from fastapi import APIRouter
 
 from app.events import router as events_router
 
+from .customers import router as customers_router
 from .dining import router as dining_router
 from .health import router as health_router
 from .locations import router as locations_router
@@ -17,6 +18,7 @@ api_router.include_router(health_router)
 api_router.include_router(locations_router)
 api_router.include_router(dining_router)
 api_router.include_router(orders_router)
+api_router.include_router(customers_router)
 api_router.include_router(staff_orders_router)
 api_router.include_router(management_router)
 api_router.include_router(events_router)

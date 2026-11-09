@@ -8,9 +8,10 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.domain.orders.models import Order, OrderStatusUpdate, Payment
+from app.domain.orders.models import Order, OrderItem, OrderStatusUpdate, Payment
 from app.domain.orders.webhooks import ProcessedPaymentWebhook
 from app.integrations.payments import PaymentGateway
+from app.services.inventory import consume_ingredients_for_order
 from app.services.operational_events import (
     publish_order_payment_changed_event,
     publish_order_status_changed_event,
@@ -122,6 +123,28 @@ def process_payment_webhook(
                             source="system",
                         )
                     )
+                    
+                    db.flush()
+                    
+                    order_items = db.scalars(
+                        select(OrderItem).where(OrderItem.order_id == order.id)
+                    ).all()
+                    
+                    menu_items_with_quantities = [
+                        (item.menu_item_id, item.quantity) for item in order_items
+                    ]
+                    
+                    try:
+                        consume_ingredients_for_order(
+                            db,
+                            menu_items_with_quantities,
+                            order.location_id,
+                            order.id,
+                        )
+                    except ValueError as exc:
+                        raise PaymentWebhookError(
+                            f"Cannot accept order: {str(exc)}"
+                        ) from exc
             elif payment_status == "failed":
                 if payment.status != "paid":
                     payment.status = "failed"
@@ -157,3 +180,4 @@ def process_payment_webhook(
 
 
 __all__ = ["PaymentWebhookError", "process_payment_webhook"]
+

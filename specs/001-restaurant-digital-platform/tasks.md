@@ -140,17 +140,15 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - **Customer account domain**: T043 can proceed separately from inventory; T044 follows its reward-account foundation and T045 integrates rewards with US1 checkout.
 - **Client**: T047 implements separate manager inventory and customer account screens; T048 integrates their independent APIs and events.
 
-- [ ] T040 [P] [US4] Implement ingredient, per-location inventory-balance, and inventory-movement records in `backend/app/domain/inventory/`; enforce “balance cannot be negative unless an explicitly authorized adjustment workflow permits it” and record stock changes transactionally.
-- [ ] T041 [US4] Implement `PATCH /manager/locations/{locationId}/inventory/{ingredientId}` and low-stock generation in `backend/app/api/management/inventory.py` and `backend/app/services/inventory.py`; record `receipt`, `order_use`, `adjustment`, and `waste` movements and notify authorized managers below threshold.
-- [ ] T042 [US4] Connect menu availability to location-scoped ingredient balances and consume ingredient snapshots transactionally in `backend/app/services/inventory.py` and `backend/app/services/orders.py`; prevent overselling and isolate stock effects by location.
-- [ ] T043 [P] [US4] Implement optional customer accounts, dietary preferences, and order history plus `PUT /customers/me/preferences` and `GET /customers/me/orders` in `backend/app/domain/customers.py` and `backend/app/api/customers.py`; retain guest ordering and never imply preference matches guarantee allergen safety.
+- [x] T040 [P] [US4] Implement ingredient, per-location inventory-balance, and inventory-movement records in `backend/app/domain/inventory/`; enforce "balance cannot be negative unless an explicitly authorized adjustment workflow permits it" and record stock changes transactionally.
+- [X] T041 [US4] Implement `PATCH /manager/locations/{locationId}/inventory/{ingredientId}` and low-stock generation in `backend/app/api/management/inventory.py` and `backend/app/services/inventory.py`; require the location's `inventory.manage` permission for adjustments, permit negative balances only through that authorized workflow, record `receipt`, `order_use`, `adjustment`, and `waste` movements, and notify authorized managers below threshold.
+- [X] T042 [US4] Connect menu availability to location-scoped ingredient balances and consume ingredient snapshots transactionally in `backend/app/services/inventory.py` and `backend/app/services/orders.py`; prevent overselling and isolate stock effects by location.
+- [X] T043 [P] [US4] Implement optional customer accounts, dietary preferences, and order history plus `PUT /customers/me/preferences` and `GET /customers/me/orders` in `backend/app/domain/customers.py` and `backend/app/api/customers.py`; retain guest ordering and never imply preference matches guarantee allergen safety.
 - [ ] T044 [US4] Implement reward accounts, eligibility, and idempotent ledger entries in `backend/app/domain/rewards.py` and `backend/app/services/rewards.py`; revalidate eligibility and balance server-side and link each ledger change to its order.
 - [ ] T045 [US4] Implement `PUT /orders/{orderId}/rewards` and apply server-calculated reward value to the pre-payment summary in `backend/app/api/rewards.py` and `backend/app/services/rewards.py`.
 - [ ] T046 [US4] Publish location-authorized low-stock and menu-availability events in `backend/app/services/inventory_events.py`; emit after commit and keep the state recoverable from PostgreSQL-backed reads.
 - [ ] T047 [P] [US4] Implement manager inventory/low-stock views in `client/flutter/lib/manager/inventory/` and customer preferences, nutrition disclosures, order history, and rewards in `client/flutter/lib/customer/account/`.
 - [ ] T048 [US4] Connect inventory and account/reward screens to their APIs and low-stock/menu events in `client/flutter/lib/manager/inventory/`, `client/flutter/lib/customer/account/`, and `client/flutter/lib/shared/data/`; verify location isolation and reward-adjusted checkout totals.
-
-**Checkpoint**: Inventory and menu availability remain location-specific; optional accounts support preference, history, and reward workflows.
 
 ## Phase 7: Polish and Cross-Cutting Validation
 
