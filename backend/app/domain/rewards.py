@@ -10,7 +10,10 @@ from app.db.base import Base
 from app.domain.common import generate_opaque_id, utcnow
 
 RewardEligibilityType = Literal["account_required", "any_customer", "first_time"]
+"""Type of reward eligibility requirement."""
+
 RewardValueType = Literal["fixed_discount", "percentage_discount", "points"]
+"""Type of reward value or benefit."""
 
 
 class RewardAccount(Base):
