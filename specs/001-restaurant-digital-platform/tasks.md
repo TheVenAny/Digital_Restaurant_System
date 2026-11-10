@@ -147,8 +147,8 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - [X] T044 [US4] Implement reward accounts, eligibility, and idempotent ledger entries in `backend/app/domain/rewards.py` and `backend/app/services/rewards.py`; revalidate eligibility and balance server-side and link each ledger change to its order.
 - [ ] T045 [US4] Implement `PUT /orders/{orderId}/rewards` and apply server-calculated reward value to the pre-payment summary in `backend/app/api/rewards.py` and `backend/app/services/rewards.py`.
 - [ ] T046 [US4] Publish location-authorized low-stock and menu-availability events in `backend/app/services/inventory_events.py`; emit after commit and keep the state recoverable from PostgreSQL-backed reads.
-- [ ] T047 [P] [US4] Implement manager inventory/low-stock views in `client/flutter/lib/manager/inventory/` and customer preferences, nutrition disclosures, order history, and rewards in `client/flutter/lib/customer/account/`.
-- [ ] T048 [US4] Connect inventory and account/reward screens to their APIs and low-stock/menu events in `client/flutter/lib/manager/inventory/`, `client/flutter/lib/customer/account/`, and `client/flutter/lib/shared/data/`; verify location isolation and reward-adjusted checkout totals.
+- [X] T047 [P] [US4] Implement manager inventory/low-stock views in `client/flutter/lib/manager/inventory/` and customer preferences, nutrition disclosures, order history, and rewards in `client/flutter/lib/customer/account/`.
+- [X] T048 [US4] Connect inventory and account/reward screens to their APIs and low-stock/menu events in `client/flutter/lib/manager/inventory/`, `client/flutter/lib/customer/account/`, and `client/flutter/lib/shared/data/`; verify location isolation and reward-adjusted checkout totals.
 
 ## Phase 7: Polish and Cross-Cutting Validation
 

@@ -1,3 +1,4 @@
+export 'account/account.dart';
 export 'checkout/checkout.dart';
 export 'customer_api.dart';
 export 'customer_browse_flow.dart';
