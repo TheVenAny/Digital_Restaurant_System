@@ -173,6 +173,8 @@ def update_location_menu(
                 MenuItemLocation.menu_item_id == item_id,
             )
         )
+        
+        previous_available = None
         if existing_link is None:
             existing_link = MenuItemLocation(
                 location_id=location.id,
@@ -180,11 +182,26 @@ def update_location_menu(
                 available=item.available,
             )
             db.add(existing_link)
+        else:
+            previous_available = existing_link.available
+            
         existing_link.available = bool(item.available)
         if item.price is not None:
             existing_link.price_minor = item.price.amount_minor
             existing_link.currency = item.price.currency
         db.flush()
+        
+        # Publish menu availability changed event if availability toggled
+        if previous_available is not None and previous_available != existing_link.available:
+            from app.services.inventory_events import publish_menu_availability_changed_event
+            
+            publish_menu_availability_changed_event(
+                db,
+                item_id,
+                location.id,
+                existing_link.available,
+                reason="manual_update",
+            )
 
     db.commit()
     return _location_menu_snapshot(db, location.id)

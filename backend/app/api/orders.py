@@ -17,6 +17,7 @@ from app.domain.orders.models import Order, OrderItem, Payment
 from app.services.fulfillment import FulfillmentValidationError
 from app.services.operational_events import publish_order_created_event
 from app.services.orders import CheckoutValidationError, validate_checkout
+from app.services.rewards import apply_reward_to_order
 
 router = APIRouter(tags=["Orders"])
 
@@ -272,6 +273,72 @@ async def get_order(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The order access token or active bearer identity is required.",
         )
+
+    return _serialize_order(order)
+
+
+@router.put(
+    "/orders/{orderId}/rewards",
+    status_code=status.HTTP_200_OK,
+    summary="Apply an eligible reward before payment",
+)
+async def apply_order_reward(
+    orderId: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    body: dict[str, Any] = Body(...),
+) -> dict[str, Any]:
+    """
+    Apply an eligible reward to an order and return the updated order summary
+    with the server-calculated discount applied.
+    """
+    order = db.get(Order, orderId)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
+    identity = _load_auth_identity(request)
+    if identity is None or identity.subject != order.customer_id:
+        if _authorize_order_access(request=request, order=order) is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="The order access token or active bearer identity is required.",
+            )
+
+    reward_id = body.get("rewardId", "").strip() if isinstance(body, dict) else ""
+    if not reward_id:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="A rewardId is required.",
+        )
+
+    if order.status != "pending_payment":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Reward is not eligible or the order is no longer editable",
+        )
+
+    result = apply_reward_to_order(
+        db=db,
+        customer_id=order.customer_id,
+        reward_id=reward_id,
+        order_id=order.id,
+        order_total_minor=order.subtotal_minor,
+    )
+
+    if not result.success:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=result.error_reason or "Reward is not eligible or the order is no longer editable",
+        )
+
+    order.discount_minor = result.discount_minor
+    order.total_minor = max(0, order.subtotal_minor - result.discount_minor + order.tax_minor + order.fees_minor)
+    db.add(order)
+    db.commit()
+    db.refresh(order)
 
     return _serialize_order(order)
 

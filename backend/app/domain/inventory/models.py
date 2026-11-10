@@ -13,7 +13,7 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from app.db.base import Base
-from app.domain.common import generate_opaque_id, utc_isoformat
+from app.domain.common import generate_opaque_id, utc_isoformat, utcnow
 
 
 class InventoryMovementReason(str, Enum):
@@ -117,6 +117,7 @@ def _record_movement(
     notes: str | None = None,
     *,
     allow_negative_adjustment: bool = False,
+    publish_events: bool = True,
 ) -> InventoryMovement:
     """
     Record an inventory movement and update the balance in the caller's transaction.
@@ -124,6 +125,18 @@ def _record_movement(
     The caller must authorize the actor for inventory management at this location
     before setting ``allow_negative_adjustment``. Only that explicit adjustment
     workflow may produce a negative balance.
+    
+    Args:
+        db: SQLAlchemy session
+        ingredient_id: The ingredient ID
+        location_id: The location ID
+        quantity_delta: The quantity change
+        reason: The reason for the movement
+        order_id: Optional order ID for ORDER_USE movements
+        actor_id: Optional actor ID for adjustments
+        notes: Optional notes
+        allow_negative_adjustment: Whether to allow negative balance (admin adjustments only)
+        publish_events: Whether to publish low-stock events (set to False for bulk operations)
     """
     try:
         reason_str = InventoryMovementReason(reason).value
@@ -150,6 +163,9 @@ def _record_movement(
     if new_quantity < 0 and not actor_id:
         raise ValueError("An authorized negative adjustment must identify its actor.")
 
+    from datetime import datetime as dt
+    
+    now_dt = utcnow()
     now = utc_isoformat()
     if balance is None:
         balance = InventoryBalance(
@@ -177,6 +193,32 @@ def _record_movement(
     )
     db.add(movement)
 
+    # Publish low-stock event if the balance fell below its threshold
+    # Only publish if we crossed the threshold (were above, now below)
+    if publish_events and new_quantity < balance.low_stock_threshold:
+        # Only publish if we were previously above the threshold
+        previous_quantity = current_quantity
+        if previous_quantity >= balance.low_stock_threshold:
+            from app.services.inventory_events import publish_low_stock_event
+
+            publish_low_stock_event(
+                db,
+                ingredient_id,
+                location_id,
+                new_quantity,
+                balance.low_stock_threshold,
+                occurred_at=now_dt,
+            )
+
+    # Publish menu availability changes if stock decreased through normal operations
+    # Skip for negative adjustments since those are admin corrections
+    if publish_events and quantity_delta < 0 and reason_str != InventoryMovementReason.ADJUSTMENT.value:
+        from app.services.inventory_events import check_and_publish_menu_availability_changes
+
+        check_and_publish_menu_availability_changes(
+            db, location_id, ingredient_id, new_quantity
+        )
+
     return movement
 
 
@@ -189,8 +231,14 @@ def record_movement(
     order_id: str | None = None,
     actor_id: str | None = None,
     notes: str | None = None,
+    *,
+    publish_events: bool = True,
 ) -> InventoryMovement:
-    """Record a movement without permitting a negative balance."""
+    """Record a movement without permitting a negative balance.
+    
+    Args:
+        publish_events: Whether to publish low-stock events (set to False for bulk operations)
+    """
     return _record_movement(
         db,
         ingredient_id,
@@ -200,6 +248,7 @@ def record_movement(
         order_id,
         actor_id,
         notes,
+        publish_events=publish_events,
     )
 
 

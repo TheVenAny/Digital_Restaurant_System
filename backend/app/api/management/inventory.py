@@ -166,11 +166,8 @@ async def adjust_inventory(
 
     below_threshold = balance.quantity < balance.low_stock_threshold
 
-    # Publish low-stock event if below threshold and not an order_use
-    if below_threshold and (request.reason or "adjustment") != "order_use":
-        from app.services.inventory_events import publish_low_stock_event
-
-        publish_low_stock_event(db, ingredientId, locationId, balance.quantity, balance.low_stock_threshold)
+    # Note: Low-stock events are published automatically in _record_movement 
+    # when quantity falls below threshold, so no explicit publication is needed here
 
     db.commit()
 
