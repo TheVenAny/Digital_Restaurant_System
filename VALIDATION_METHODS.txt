@@ -1,0 +1,389 @@
+╔════════════════════════════════════════════════════════════════════════════╗
+║                                                                            ║
+║          T046 VALIDATION - METHODS & APPROACHES SUMMARY                   ║
+║                                                                            ║
+║     How to Validate the Event Publishing Implementation                   ║
+║                                                                            ║
+╚════════════════════════════════════════════════════════════════════════════╝
+
+
+WHAT ARE YOU VALIDATING?
+════════════════════════════════════════════════════════════════════════════
+
+You are validating that T046 was correctly implemented:
+
+  ✓ 3 event publishing functions created in backend/app/services/inventory_events.py
+  ✓ Domain model integration for automatic event publishing
+  ✓ API endpoint enhancements for manual event publishing
+  ✓ Events stored reliably in PostgreSQL via outbox pattern
+  ✓ Location-scoped authorization enforced
+  ✓ Event format matches WebSocket event contract
+  ✓ All 111 unit tests pass
+  ✓ Performance acceptable (< 10ms per event)
+  ✓ No regressions introduced
+
+
+5 VALIDATION METHODS
+════════════════════════════════════════════════════════════════════════════
+
+METHOD 1: AUTOMATED VALIDATION (RECOMMENDED)
+─────────────────────────────────────────────────────────────────────────────
+
+Time: 2-3 minutes
+Effort: Minimal (one command)
+Best for: Quick verification, CI/CD, smoke testing
+
+How to run:
+  $ ./QUICK_VALIDATION_T046.sh
+
+What it does:
+  ✓ Runs all 111 unit tests
+  ✓ Verifies event publishing functions
+  ✓ Checks domain model integration
+  ✓ Validates database models
+  ✓ Confirms API endpoints
+  ✓ Reports comprehensive results
+
+Expected result:
+  ✅ VALIDATION COMPLETE (all checks green)
+  Exit code 0 = success, non-zero = failure
+
+Why use this:
+  • Fastest method
+  • Comprehensive coverage
+  • No manual work
+  • Reliable results
+  • Can run repeatedly
+  • Good for automation
+
+
+METHOD 2: MANUAL COMMAND-BY-COMMAND
+─────────────────────────────────────────────────────────────────────────────
+
+Time: 10-15 minutes
+Effort: Copy/paste commands
+Best for: Understanding each component, learning what was built
+
+How to do it:
+  See VALIDATION_T046.md Sections 1-7 for specific commands
+
+Quick summary:
+  1. Run all tests:
+     $ cd backend && python3 -m pytest tests/ -v
+
+  2. Run event tests only:
+     $ cd backend && python3 -m pytest tests/unit/test_events.py -v
+
+  3. Check event publishing functions exist:
+     $ grep -n "def publish_low_stock_event" backend/app/services/inventory_events.py
+
+  4. Query events in database:
+     $ sqlite3 app.db "SELECT * FROM event_records WHERE event_type LIKE 'inventory%';"
+
+  5. Check outbox status:
+     $ sqlite3 app.db "SELECT COUNT(*) FROM outbox_records;"
+
+  6. Verify API endpoints:
+     $ grep -n "def update_location_menu" backend/app/api/management/menu.py
+
+  7. Check authorization:
+     $ grep -n "location_id" backend/app/services/inventory_events.py
+
+Expected results:
+  ✓ Tests: All pass with no failures
+  ✓ Functions: Return valid event records
+  ✓ Database: Event records present with correct structure
+  ✓ Outbox: Records showing successful publishing
+  ✓ APIs: Endpoints found and modified
+  ✓ Authorization: Location IDs properly included
+
+Why use this:
+  • Understand each component
+  • Verify manually
+  • Troubleshoot specific issues
+  • Learn implementation details
+  • Step-by-step verification
+
+
+METHOD 3: INTEGRATION TESTING SCENARIOS
+─────────────────────────────────────────────────────────────────────────────
+
+Time: 20-30 minutes
+Effort: Create test scenarios, observe behavior
+Best for: End-to-end verification, understanding workflows
+
+Scenarios to test:
+
+  Scenario A: Low-stock event publishing
+    1. Adjust inventory below threshold
+    2. Verify event stored in database
+    3. Check event format matches contract
+    4. Verify location ID in event
+    5. Confirm no cross-location pollution
+
+  Scenario B: Menu availability event publishing
+    1. Deplete ingredient stock
+    2. Verify dependent menu items unavailable
+    3. Check menu availability events published
+    4. Verify availability timestamp
+    5. Confirm reason field correct
+
+  Scenario C: Manual menu update
+    1. Manager toggles menu item availability
+    2. Verify event published immediately
+    3. Check reason = "manual_update"
+    4. Verify location_id correct
+    5. Confirm availability change reflected
+
+  Scenario D: Authorization enforcement
+    1. Verify only authorized locations see events
+    2. Verify no cross-location subscriptions
+    3. Check WebSocket connection authorization
+    4. Verify event filtering by location_id
+    5. Confirm rejection of unauthorized access
+
+See VALIDATION_T046.md Section 2 for detailed scenarios with code
+
+Why use this:
+  • Verify real-world workflows
+  • Test integration points
+  • Ensure authorization works
+  • Confirm state consistency
+  • Validate complete flow
+
+
+METHOD 4: CODE REVIEW
+─────────────────────────────────────────────────────────────────────────────
+
+Time: 15-20 minutes
+Effort: Read code, understand implementation
+Best for: Architects, code reviewers, knowledge sharing
+
+Files to review:
+
+  1. backend/app/services/inventory_events.py (~130 LOC)
+     ✓ Review publish_low_stock_event()
+     ✓ Review publish_menu_availability_changed_event()
+     ✓ Review check_and_publish_menu_availability_changes()
+     ✓ Verify EventStore.append() usage
+     ✓ Check event structure matches contract
+
+  2. backend/app/domain/inventory/models.py
+     ✓ Review _record_movement() enhancements
+     ✓ Check publish_events parameter
+     ✓ Verify automatic event triggering
+     ✓ Review timestamp handling
+
+  3. backend/app/api/management/menu.py
+     ✓ Review update_location_menu() changes
+     ✓ Check previous_available tracking
+     ✓ Verify event publishing on changes
+
+  4. specs/001-restaurant-digital-platform/contracts/websocket-events.md
+     ✓ Verify event structure matches
+     ✓ Check all required fields present
+     ✓ Confirm authorization rules followed
+
+See T046_IMPLEMENTATION.md for detailed architecture overview
+
+Why use this:
+  • Understand implementation details
+  • Verify code quality
+  • Learn best practices
+  • Catch design issues
+  • Knowledge transfer
+
+
+METHOD 5: DATABASE INSPECTION
+─────────────────────────────────────────────────────────────────────────────
+
+Time: 5-10 minutes
+Effort: Run SQL queries
+Best for: Verifying data persistence, state verification
+
+Key queries:
+
+  1. Check event_records table exists:
+     $ sqlite3 app.db ".schema event_records"
+
+  2. Count all events:
+     $ sqlite3 app.db "SELECT COUNT(*) FROM event_records;"
+
+  3. List low-stock events:
+     $ sqlite3 app.db "SELECT id, event_type, data FROM event_records WHERE event_type = 'inventory.low_stock' LIMIT 5;"
+
+  4. List menu availability events:
+     $ sqlite3 app.db "SELECT id, event_type, data FROM event_records WHERE event_type = 'location.availability_changed' LIMIT 5;"
+
+  5. Check outbox status:
+     $ sqlite3 app.db "SELECT status, COUNT(*) FROM outbox_records GROUP BY status;"
+
+  6. Verify location_id in events:
+     $ sqlite3 app.db "SELECT data FROM event_records WHERE event_type = 'inventory.low_stock' LIMIT 1;"
+
+  7. Check event timestamps:
+     $ sqlite3 app.db "SELECT created_at, published_at FROM event_records LIMIT 5;"
+
+  8. Verify no corrupted events:
+     $ sqlite3 app.db "SELECT COUNT(*) FROM event_records WHERE data IS NULL OR data = '';"
+
+See VALIDATION_T046.md Section 3 for more queries
+
+Expected results:
+  ✓ Tables exist with correct schema
+  ✓ Event records have data
+  ✓ Timestamps are UTC ISO format
+  ✓ location_id present in all events
+  ✓ No NULL/corrupted data
+  ✓ Outbox records showing published status
+
+Why use this:
+  • Verify data persistence
+  • Check state in database
+  • Ensure data integrity
+  • Validate schema
+  • Troubleshoot data issues
+
+
+CHOOSING YOUR VALIDATION METHOD
+════════════════════════════════════════════════════════════════════════════
+
+Situation                          → Recommended Method
+────────────────────────────────────────────────────────────────────────────
+
+⏱️  I have 2 minutes              → Method 1 (Automated)
+
+I want quick verification        → Method 1 (Automated)
+
+I'm doing code review            → Method 4 (Code Review)
+
+I need to understand everything  → Method 2 + Method 1
+
+I need to troubleshoot            → Method 5 (Database) + Method 2
+
+I'm verifying for production      → Method 1 + Method 5
+
+I want to learn how it works      → Method 2 (Commands) + Method 4 (Code)
+
+I need to verify workflows        → Method 3 (Integration)
+
+I'm new to the codebase          → Method 2 (Commands) → Method 4 (Code)
+
+I need comprehensive proof        → Method 1 + Method 3 + Method 5
+
+
+COMBINING METHODS FOR COMPLETE VALIDATION
+════════════════════════════════════════════════════════════════════════════
+
+Quick Validation (5 minutes):
+  1. Run Method 1 (Automated)
+  2. Done! ✅
+
+Standard Validation (20 minutes):
+  1. Run Method 1 (Automated)
+  2. Run Method 5 (Database) - verify data
+  3. Review Method 1 results
+  4. Done! ✅
+
+Comprehensive Validation (45 minutes):
+  1. Run Method 1 (Automated)
+  2. Review Method 4 (Code)
+  3. Run Method 5 (Database)
+  4. Test Method 3 (Integration scenarios)
+  5. Done! ✅
+
+Production Validation (60 minutes):
+  1. Run Method 1 (Automated)
+  2. Thorough Method 4 (Code review)
+  3. Comprehensive Method 5 (Database)
+  4. Full Method 3 (All scenarios)
+  5. Load testing
+  6. Done! ✅
+
+
+VALIDATION DOCUMENTATION MAP
+════════════════════════════════════════════════════════════════════════════
+
+Which document for which method?
+
+Method 1 (Automated):
+  → VALIDATION_GETTING_STARTED.md (Path 1)
+  → QUICK_VALIDATION_T046.sh (executable)
+  → T046_VALIDATION_REFERENCE.txt (quick ref)
+
+Method 2 (Manual Commands):
+  → VALIDATION_T046.md (Sections 1-7)
+  → T046_VALIDATION_REFERENCE.txt (quick commands)
+  → VALIDATION_GETTING_STARTED.md (command examples)
+
+Method 3 (Integration Testing):
+  → VALIDATION_T046.md (Section 2)
+  → VALIDATION_T046.md (Section 4 - WebSocket)
+  → T046_IMPLEMENTATION.md (architecture overview)
+
+Method 4 (Code Review):
+  → T046_IMPLEMENTATION.md (start here)
+  → VALIDATION_SUMMARY_T046.md (files modified)
+  → Source files directly (see file paths in docs)
+
+Method 5 (Database Inspection):
+  → VALIDATION_T046.md (Section 3)
+  → VALIDATION_T046.md (Section 9 - query reference)
+  → T046_VALIDATION_REFERENCE.txt (SQL examples)
+
+
+WHAT TO DO IF SOMETHING FAILS
+════════════════════════════════════════════════════════════════════════════
+
+Issue: Tests fail
+  → Check: VALIDATION_T046.md Section 9 (Troubleshooting)
+  → Run: Method 2 command-by-command to identify issue
+  → Review: T046_IMPLEMENTATION.md for expected behavior
+
+Issue: Events not in database
+  → Check: Are the tables created?
+  → Run: $ sqlite3 app.db ".tables" | grep event
+  → See: VALIDATION_T046.md Section 3 (database queries)
+
+Issue: Event format incorrect
+  → Check: specs/001-restaurant-digital-platform/contracts/websocket-events.md
+  → Review: T046_IMPLEMENTATION.md event structures section
+  → See: VALIDATION_T046.md Section 5 (contract validation)
+
+Issue: Authorization not working
+  → Check: VALIDATION_T046.md Section 7 (authorization testing)
+  → Review: backend/app/services/inventory_events.py location_id handling
+  → See: T046_IMPLEMENTATION.md authorization section
+
+Issue: Performance problems
+  → Check: VALIDATION_T046.md Section 6 (performance validation)
+  → Review: Database queries for indexes
+  → See: T046_IMPLEMENTATION.md performance notes
+
+For other issues:
+  → See: VALIDATION_T046.md Section 9 (Troubleshooting)
+  → See: VALIDATION_T046.md Section 10 (Validation Checklist)
+
+
+SUMMARY TABLE
+════════════════════════════════════════════════════════════════════════════
+
+Method                 Time    Effort  Coverage  Best For
+───────────────────────────────────────────────────────────────────────────
+1. Automated           2-3m    Min     High      Quick verification
+2. Manual Commands     10-15m  Med     High      Component understanding
+3. Integration Tests   20-30m  High    Very High Workflow validation
+4. Code Review         15-20m  Med     High      Design verification
+5. Database Query      5-10m   Low     Med       Data verification
+
+═════════════════════════════════════════════════════════════════════════════
+
+RECOMMENDED FIRST STEP:
+
+  If unsure where to start:
+  → Read: VALIDATION_GETTING_STARTED.md (3 min)
+  → Run: ./QUICK_VALIDATION_T046.sh (2 min)
+  → Done! (Implementation validated)
+
+═════════════════════════════════════════════════════════════════════════════
+
