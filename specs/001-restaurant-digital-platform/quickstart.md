@@ -5,7 +5,8 @@ This guide defines end-to-end checks for the implementation. It is not a substit
 ## Prerequisites
 
 - Docker Engine and Docker Compose
-- Flutter stable channel with web, Android, and iOS targets enabled
+- Flutter stable channel (web, Android, iOS, Linux, macOS, and Windows platforms already configured in the project)
+- Chrome or Chromium for browser testing (optional; web-server target works in headless environments)
 - Android emulator or device for mobile validation; iOS simulator/device and macOS host for iOS builds
 - Python 3.x and the project's selected environment/package manager
 - A configured payment provider sandbox, email/SMS test sink, and map/location test fixture; no production credentials are needed for local validation
@@ -15,27 +16,41 @@ This guide defines end-to-end checks for the implementation. It is not a substit
 From the repository root, start the API, PostgreSQL, Redis, and client dependencies using the checked-in Compose configuration:
 
 ```sh
-docker compose up --build
+docker compose -f deploy/docker/compose.yaml up --build
 ```
 
 In a second terminal, run the backend suite and Flutter client tests:
 
 ```sh
-python -m pytest backend/tests
+cd backend && pytest tests
 cd client/flutter && flutter test
 ```
 
 Run the Flutter web client in a browser using the API base URL configured for the local stack:
 
 ```sh
-cd client/flutter && flutter run -d chrome
+cd client/flutter
+flutter devices                    # List available targets
+flutter run -d chrome              # Run in Chrome (if installed and available)
+# or
+flutter run -d web-server          # Run as web server (portable across environments)
 ```
+
+When using web-server, the app will be served at a dynamically assigned port (check the console output for the actual URL, typically `http://localhost:8080` or higher).
 
 Run the Flutter mobile client on a connected device or emulator:
 
 ```sh
 cd client/flutter && flutter devices
 cd client/flutter && flutter run -d <device-id>
+```
+
+Alternatively, run the native desktop client (Linux, macOS, Windows):
+
+```sh
+cd client/flutter && flutter run -d linux    # Linux GTK desktop
+cd client/flutter && flutter run -d macos    # macOS (requires macOS host)
+cd client/flutter && flutter run -d windows  # Windows (requires Windows host)
 ```
 
 For a release readiness check, build the Android target on a configured Android toolchain and the iOS target on macOS:
@@ -61,3 +76,15 @@ Expected baseline: API health check succeeds, database migrations complete, test
 10. **Preferences, history, and rewards**: Set a dietary preference and verify the menu shows preference matches separately from allergen guarantees. Complete an eligible order, verify it appears in account history, apply an eligible reward to a later order, and verify its effect in the pre-payment total.
 
 For measurable acceptance, repeat the matching scenarios in the feature spec and record the timed completion, status propagation, and staff request visibility results against the stated thresholds.
+
+## Record Measured Outcomes (SC-001–SC-007)
+
+Use [sc-results.md](./sc-results.md) to capture the measurements required by the feature spec.
+
+Suggested approach:
+
+- Use a stopwatch (or screen recording) for SC-001.
+- Use the customer and staff UIs plus the REST/WebSocket logs for SC-002–SC-004.
+- For SC-005, record the estimate shown to the customer and the actual ready time / updated estimate events.
+- For SC-006, verify location-specific inventory and menu availability from the manager view.
+- For SC-007, verify preference match vs allergen disclosure messaging in the customer account + menu UI.

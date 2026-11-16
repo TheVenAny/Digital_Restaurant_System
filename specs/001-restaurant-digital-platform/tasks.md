@@ -78,7 +78,7 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - [X] T020 [US1] Implement durable due-order preparation jobs and consented email/text notifications in `backend/app/workers/scheduled_orders.py`, `backend/app/workers/notifications.py`, and `backend/app/integrations/messaging/`; retry without duplicate messages and keep the tracker available regardless of notification choice.
 - [X] T021 [P] [US1] Implement customer location selection and menu browsing with prices, options, preference-independent nutrition, and explicit unknown nutrition/allergen disclosures in `client/flutter/lib/customer/locations/` and `client/flutter/lib/customer/menu/`.
 - [X] T022 [P] [US1] Implement customer checkout, hosted-payment handoff, recoverable payment outcomes, and private order tracking for Flutter web and mobile in `client/flutter/lib/customer/checkout/` and `client/flutter/lib/customer/orders/`.
-- [x] T023 [US1] Connect customer location/menu, checkout, tracking, and live status updates to the REST/WebSocket APIs in `client/flutter/lib/customer/`; handle uncertain submissions without creating duplicate orders. [US1] Connect customer location/menu, checkout, tracking, and live status updates to the REST/WebSocket APIs in `client/flutter/lib/customer/`; handle uncertain submissions without creating duplicate orders.
+- [x] T023 [US1] Connect customer location/menu, checkout, tracking, and live status updates to the REST/WebSocket APIs in `client/flutter/lib/customer/`; handle uncertain submissions without creating duplicate orders.
 **Checkpoint**: A customer can submit one pickup or available delivery order, complete hosted payment, and privately track it.
 
 ## Phase 4: User Story 2 — Order and request help while dining in (P2)
@@ -117,6 +117,7 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 - **Events and client**: T036 follows the operational backend changes; T037 and T038 are separate staff and manager client streams. T039 integrates after these are ready.
 
 - [x] T031 [US3] Implement `GET /staff/queue`, `POST /staff/orders`, and `POST /staff/orders/{orderId}/status` in `backend/app/api/staff_orders.py`; scope records by active grants, validate fulfillment-specific status transitions, and support idempotent phone/in-person orders.
+- [X] T053 [US3] Implement `GET /staff/service-requests` and `PATCH /staff/service-requests/{requestId}` in `backend/app/api/staff_service_requests.py`; scope requests to assigned tables, enforce claim/handle transitions, and publish `service_request.updated` events after commit.
 - [X] T032 [P] [US3] Implement individual staff accounts, roles, permissions, and location grants in `backend/app/domain/staff/`; enforce that “only an authorized manager can grant/revoke access” and that “revocation takes effect for subsequent requests and subscriptions”.
 - [X] T033 [US3] Implement manager location-grant updates through `PUT /manager/staff/{staffId}/locations` in `backend/app/api/management/staff.py`; apply revocations to subsequent REST requests and WebSocket subscriptions.
 - [X] T034 [P] [US3] Implement manager menu, price, hours, service-mode, and capacity updates through `PUT /manager/locations/{locationId}/menu` and `PATCH /manager/locations/{locationId}/operations` in `backend/app/api/management/menu.py` and `backend/app/api/management/operations.py`.
@@ -154,10 +155,10 @@ description: "Parallel implementation streams for the Restaurant Digital Platfor
 
 **Purpose**: Validate integrated behavior against contracts, governance, and release scenarios.
 
-- [ ] T049 Review REST and WebSocket behavior against `specs/001-restaurant-digital-platform/contracts/openapi.yaml` and `specs/001-restaurant-digital-platform/contracts/websocket-events.md`; resolve mismatches in `backend/app/api/`, `backend/app/events/`, and `client/flutter/lib/shared/data/`.
-- [ ] T050 Verify customer privacy, role/location authorization, payment-data handling, retry safety, and staff-grant revocation across `backend/app/auth/`, `backend/app/integrations/payments/`, `backend/app/services/`, and `backend/app/events/`; ensure no path authorizes by guessable identifiers or stores full card data.
-- [ ] T051 Complete API/worker health checks and document local configuration and startup in `deploy/docker/` and `README.md`.
-- [ ] T052 Run the backend, Flutter, and end-to-end scenarios in `specs/001-restaurant-digital-platform/quickstart.md`; record measured outcomes for SC-001–SC-007 and fix failures in the affected implementation paths.
+- [X] T049 Review REST and WebSocket behavior against `specs/001-restaurant-digital-platform/contracts/openapi.yaml` and `specs/001-restaurant-digital-platform/contracts/websocket-events.md`; resolve mismatches in `backend/app/api/`, `backend/app/events/`, and `client/flutter/lib/shared/data/`.
+- [X] T050 Verify customer privacy, role/location authorization, payment-data handling, retry safety, and staff-grant revocation across `backend/app/auth/`, `backend/app/integrations/payments/`, `backend/app/services/`, and `backend/app/events/`; ensure no path authorizes by guessable identifiers or stores full card data.
+- [X] T051 Complete API/worker health checks and document local configuration and startup in `deploy/docker/` and `README.md`.
+- [X] T052 Run the backend, Flutter, and end-to-end scenarios in `specs/001-restaurant-digital-platform/quickstart.md`; record measured outcomes for SC-001–SC-007 and fix failures in the affected implementation paths.
 
 ## Dependencies and Execution Order
 
