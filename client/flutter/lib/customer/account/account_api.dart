@@ -138,8 +138,9 @@ final class CustomerAccountApi implements CustomerAccountGateway {
 
   static String _string(Map<String, Object?> json, String key) {
     final value = json[key];
-    if (value is! String || value.isEmpty)
+    if (value is! String || value.isEmpty) {
       throw FormatException('Invalid $key');
+    }
     return value;
   }
 

@@ -83,12 +83,15 @@ final class RecoveringWebSocketClient implements LiveEventClient {
   bool _hasConnected = false;
   bool _disposed = false;
 
+  @override
   Stream<ApiEvent> get events => _eventController.stream;
   Stream<LiveConnectionState> get states => _stateController.stream;
+  @override
   Stream<Object> get errors => _errorController.stream;
   LiveConnectionState get state => _state;
   Set<ApiResource> get subscribedResources => Set.unmodifiable(_resources.keys);
 
+  @override
   Future<void> connect() async {
     _ensureUsable();
     if (_state == LiveConnectionState.connected ||
@@ -101,6 +104,7 @@ final class RecoveringWebSocketClient implements LiveEventClient {
     await _open(isReconnect: _hasConnected);
   }
 
+  @override
   void subscribe(ApiResource resource, {String? afterEventId}) {
     _ensureUsable();
     _resources[resource] = afterEventId ?? _resources[resource];
@@ -109,6 +113,7 @@ final class RecoveringWebSocketClient implements LiveEventClient {
     }
   }
 
+  @override
   void unsubscribe(ApiResource resource) {
     _ensureUsable();
     _resources.remove(resource);

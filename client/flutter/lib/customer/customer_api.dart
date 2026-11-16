@@ -34,7 +34,7 @@ final class CustomerApiClient {
 
   Future<List<CustomerMenuItem>> loadMenu(String locationId) async {
     final response = await _restClient.get(
-      '/locations/' + locationId + '/menu',
+      '/locations/$locationId/menu',
       decode: (payload) => _decodeList(payload)
           .map((item) {
             return CustomerMenuItem.fromJson(
@@ -60,12 +60,14 @@ final class CustomerApiClient {
       'locationId': locationId,
       'fulfillmentMethod': fulfillmentMethod,
       'items': items,
-      if (deliveryAddress != null) 'deliveryAddress': deliveryAddress,
       if (requestedFulfillmentAt != null)
         'requestedFulfillmentAt': requestedFulfillmentAt
             .toUtc()
             .toIso8601String(),
     };
+    if (deliveryAddress != null) {
+      payload['deliveryAddress'] = deliveryAddress;
+    }
 
     final response = await _restClient.post(
       '/orders',
@@ -85,7 +87,7 @@ final class CustomerApiClient {
       headers['X-Order-Access-Token'] = trackingAccessToken;
     }
     final response = await _restClient.get(
-      '/orders/' + orderId,
+      '/orders/$orderId',
       headers: headers,
       decode: (value) => Map<String, Object?>.from(value as Map),
     );
