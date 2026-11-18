@@ -22,6 +22,24 @@ NOW = datetime(2026, 11, 2, 14, 0, tzinfo=UTC)
 SCHEDULED_TIME = datetime(2026, 11, 2, 16, 0, tzinfo=UTC)
 
 
+@pytest.mark.parametrize(
+    ("origin", "allowed"),
+    [("http://localhost:43591", True), ("http://example.test", False)],
+)
+def test_unhandled_error_respects_cors(origin: str, allowed: bool) -> None:
+    app = create_app(event_runtime_enabled=False)
+
+    @app.get("/test-unhandled-error")
+    async def fail() -> None:
+        raise RuntimeError("test error")
+
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/test-unhandled-error", headers={"Origin": origin})
+
+    assert response.status_code == 500
+    assert response.headers.get("access-control-allow-origin") == (origin if allowed else None)
+
+
 @pytest.fixture
 def database() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
     engine = create_engine(

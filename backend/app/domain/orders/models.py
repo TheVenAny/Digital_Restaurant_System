@@ -30,6 +30,13 @@ PaymentStatus = Literal[
     "partially_refunded",
 ]
 
+MEAL_PREP_STEPS: tuple[str, ...] = (
+    "Gathering ingredients",
+    "Preparing meal",
+    "Finishing up",
+    "Packaging meal",
+)
+
 
 def _normalize_currency(currency: str | None, *, default: str = "USD") -> str:
     code = (currency or default).upper()
@@ -224,6 +231,11 @@ class OrderItem(Base):
     )
 
     order: Mapped[Order] = relationship(back_populates="items")
+    prep_steps: Mapped[list["MealPrepStep"]] = relationship(
+        back_populates="order_item",
+        cascade="all, delete-orphan",
+        order_by="MealPrepStep.sequence",
+    )
 
     def __init__(
         self,
@@ -436,6 +448,83 @@ class OrderStatusUpdate(Base):
             raise ValueError("Unknown order status value.")
 
 
+class MealPrepStep(Base):
+    """One kitchen preparation step for a single meal on an order.
+
+    Every meal purchase is tracked through the same four steps —
+    Gathering ingredients, Preparing meal, Finishing up, Packaging meal —
+    with per-meal estimated durations.
+    """
+
+    __tablename__ = "meal_prep_steps"
+    __table_args__ = (
+        CheckConstraint("sequence >= 0", name="ck_meal_prep_steps_sequence_nonnegative"),
+        CheckConstraint(
+            "estimated_minutes > 0", name="ck_meal_prep_steps_estimated_minutes_positive"
+        ),
+        CheckConstraint(
+            "step_name IN ('Gathering ingredients','Preparing meal','Finishing up','Packaging meal')",
+            name="ck_meal_prep_steps_step_name",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    order_item_id: Mapped[str] = mapped_column(
+        ForeignKey("order_items.id", ondelete="CASCADE"), nullable=False
+    )
+    step_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    sequence: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    estimated_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    estimated_completion_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow
+    )
+
+    order_item: Mapped[OrderItem] = relationship(back_populates="prep_steps")
+
+    def __init__(
+        self,
+        *,
+        id: str | None = None,
+        order_item_id: str | None = None,
+        order_item: OrderItem | None = None,
+        step_name: str | None = None,
+        sequence: int = 0,
+        estimated_minutes: int = 1,
+        started_at: datetime | None = None,
+        estimated_completion_at: datetime | None = None,
+        created_at: datetime | None = None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(**kwargs)
+        self.id = id or generate_opaque_id("mps_")
+        self.order_item_id = order_item_id or (
+            order_item.id if order_item is not None else None
+        )
+        self.step_name = (step_name or "").strip()
+        self.sequence = int(sequence)
+        self.estimated_minutes = int(estimated_minutes)
+        self.started_at = started_at or utcnow()
+        self.estimated_completion_at = estimated_completion_at or self.started_at
+        self.created_at = created_at or utcnow()
+        if order_item is not None:
+            self.order_item = order_item
+        self.validate()
+
+    def validate(self) -> None:
+        if self.step_name not in MEAL_PREP_STEPS:
+            raise ValueError("Unknown meal preparation step.")
+        if self.sequence < 0:
+            raise ValueError("Meal preparation steps require a non-negative sequence.")
+        if self.estimated_minutes <= 0:
+            raise ValueError("Meal preparation steps require a positive estimated duration.")
+        if self.estimated_completion_at < self.started_at:
+            raise ValueError("A step cannot be estimated to complete before it starts.")
+
+
 def validate_order(order: Order) -> Order:
     order.validate()
     return order
@@ -458,6 +547,8 @@ def validate_status_update(update: OrderStatusUpdate) -> OrderStatusUpdate:
 
 __all__ = [
     "FulfillmentMethod",
+    "MEAL_PREP_STEPS",
+    "MealPrepStep",
     "Order",
     "OrderItem",
     "OrderStatus",

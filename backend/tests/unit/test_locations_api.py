@@ -115,7 +115,14 @@ def test_location_menu_uses_location_price_and_current_availability(api) -> None
                     description="Toasted sandwich",
                     price_minor=1000,
                     currency="USD",
-                    options=[{"id": "cheese", "name": "Cheese"}],
+                    options=[{
+                        "id": "cheese",
+                        "name": "Cheese",
+                        "required": True,
+                        "selections": [
+                            {"id": "cheddar", "name": "Cheddar", "price_delta_minor": 50},
+                        ],
+                    }],
                     dietary_attributes=["vegetarian"],
                     nutrition={"calories": 450},
                     allergen_information="Contains wheat and dairy.",
@@ -167,7 +174,18 @@ def test_location_menu_uses_location_price_and_current_availability(api) -> None
     assert set(menu) == {"sandwich", "soup"}
     assert menu["sandwich"]["price"] == {"amountMinor": 1250, "currency": "USD"}
     assert menu["sandwich"]["available"] is True
-    assert menu["sandwich"]["options"] == [{"id": "cheese", "name": "Cheese"}]
+    assert menu["sandwich"]["options"] == [{
+        "id": "cheese",
+        "name": "Cheese",
+        "required": True,
+        "minSelections": 1,
+        "maxSelections": 1,
+        "choices": [{
+            "id": "cheddar",
+            "name": "Cheddar",
+            "priceAdjustment": {"amountMinor": 50, "currency": "USD"},
+        }],
+    }]
     assert menu["sandwich"]["nutrition"] == {"calories": 450}
     assert menu["soup"]["price"] == {"amountMinor": 700, "currency": "USD"}
     assert menu["soup"]["available"] is False

@@ -14,6 +14,7 @@ from app.domain.common import ensure_utc, generate_opaque_id, utcnow
 from app.domain.menu import MenuItem
 from app.domain.orders.models import Order, OrderItem, OrderStatusUpdate
 from app.domain.staff import StaffLocation
+from app.services.meal_tracking import start_meal_prep_tracking
 from app.services.operational_events import (
     publish_order_created_event,
     publish_order_status_changed_event,
@@ -159,6 +160,9 @@ async def create_staff_order(
     db.add(order)
     db.flush()
 
+    # Staff orders are accepted immediately, so meal tracking starts now.
+    start_meal_prep_tracking(db, order)
+
     db.add(
         OrderStatusUpdate(
             order_id=order.id,
@@ -206,6 +210,10 @@ async def update_staff_order_status(
     if payload.estimatedFulfillmentAt is not None:
         order.confirmed_fulfillment_at = ensure_utc(payload.estimatedFulfillmentAt)
     order.updated_at = utcnow()
+
+    # Ensure meal tracking exists for orders entering the kitchen (idempotent).
+    if payload.status == "preparing":
+        start_meal_prep_tracking(db, order)
 
     db.add(
         OrderStatusUpdate(

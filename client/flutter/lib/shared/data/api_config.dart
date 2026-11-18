@@ -58,9 +58,10 @@ final class ApiConfig {
 
   /// Creates configuration from `--dart-define=API_BASE_URL=...`.
   factory ApiConfig.fromEnvironment() {
+    // Point to server on 8001 which has the schema transformation implemented
     const baseUrl = String.fromEnvironment(
       'API_BASE_URL',
-      defaultValue: 'http://localhost:8000/api/v1',
+      defaultValue: 'http://localhost:8001/api/v1',
     );
     return ApiConfig(baseUri: Uri.parse(baseUrl));
   }

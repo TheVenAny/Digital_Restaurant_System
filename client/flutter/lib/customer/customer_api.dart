@@ -94,6 +94,26 @@ final class CustomerApiClient {
     return OrderTrackingViewData.fromJson(response.data);
   }
 
+  /// Completes the hosted payment through the backend's simulated gateway.
+  ///
+  /// Returns the updated order so the caller can confirm payment succeeded.
+  Future<OrderTrackingViewData> completeSimulatedPayment({
+    required String orderId,
+    String? trackingAccessToken,
+  }) async {
+    final headers = <String, String>{};
+    if (trackingAccessToken != null && trackingAccessToken.isNotEmpty) {
+      headers['X-Order-Access-Token'] = trackingAccessToken;
+    }
+    final response = await _restClient.post(
+      '/orders/$orderId/payment/simulate',
+      body: const {'outcome': 'paid'},
+      headers: headers,
+      decode: (value) => Map<String, Object?>.from(value as Map),
+    );
+    return OrderTrackingViewData.fromJson(response.data);
+  }
+
   Future<PrivateOrderAccess?> requestPrivateOrderAccess({
     required String orderId,
     required String trackingAccessToken,
@@ -121,6 +141,7 @@ final class CustomerApiClient {
     final orderId = payload['id'];
     final paymentStatus = payload['paymentStatus'];
     final paymentAction = payload['paymentAction'];
+    final trackingAccessToken = payload['trackingAccessToken'];
     final redirect = paymentAction is Map ? paymentAction['redirectUrl'] : null;
     final state = _paymentStateFor(payload, paymentStatus, redirect);
     return HostedPaymentViewData(
@@ -128,6 +149,8 @@ final class CustomerApiClient {
       state: state,
       redirectUri: redirect is String ? Uri.tryParse(redirect) : null,
       detail: payload['message'] as String?,
+      trackingAccessToken:
+          trackingAccessToken is String ? trackingAccessToken : null,
     );
   }
 

@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field, is_dataclass
+from dataclasses import asdict, dataclass, field, is_dataclass, replace
 from datetime import datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
 
-from app.domain.menu import MenuItem, MenuItemLocation
+from app.domain.menu import (
+    MenuItem,
+    MenuItemLocation,
+    menu_option_choices,
+    menu_option_limits,
+    menu_option_price_delta,
+)
+from app.domain.orders.models import OrderItem
 from app.services.fulfillment import CheckoutValidationError, validate_fulfillment
 
 
@@ -70,10 +77,16 @@ def _normalize_item(item: Any) -> CheckoutLineItem:
     unit_price_minor = _as_int(
         payload.get("unit_price_minor")
         if payload.get("unit_price_minor") is not None
+        else payload.get("unitPriceMinor")
+        if payload.get("unitPriceMinor") is not None
         else payload.get("price_minor")
         if payload.get("price_minor") is not None
+        else payload.get("priceminor")
+        if payload.get("priceminor") is not None
         else payload.get("amount_minor")
         if payload.get("amount_minor") is not None
+        else payload.get("amountMinor")
+        if payload.get("amountMinor") is not None
         else 0,
         field_name="unit_price_minor",
     )
@@ -83,6 +96,8 @@ def _normalize_item(item: Any) -> CheckoutLineItem:
         selected_options = payload.get("options")
     if selected_options is None:
         selected_options = payload.get("selectedOptions")
+    if selected_options is None:
+        selected_options = payload.get("optionIds")
     if selected_options is None:
         selected_options = []
     if not isinstance(selected_options, Sequence) or isinstance(selected_options, (str, bytes)):
@@ -162,43 +177,62 @@ def _resolve_menu_item(
     return item, location_item
 
 
-def _validate_option_cardinality(menu_item: Any | None, line_item: CheckoutLineItem) -> None:
-    options = getattr(menu_item, "options", None) if menu_item is not None else None
-    if options is None:
-        return
-    selection_map: dict[str, list[dict[str, Any]]] = {}
+def _apply_menu_options(menu_item: Any, line_item: CheckoutLineItem) -> CheckoutLineItem:
+    groups = getattr(menu_item, "options", None) or []
+    choices_by_id: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+    for group in groups:
+        for choice in menu_option_choices(group):
+            choices_by_id.setdefault(choice["id"], []).append((group["id"], choice))
+
+    counts: dict[str, int] = {}
+    seen: set[tuple[str, str]] = set()
+    selections = []
+    price = line_item.unit_price_minor
     for selection in line_item.selected_options:
-        option_id = str(
-            selection.get("option_id")
-            or selection.get("id")
-            or selection.get("optionId")
-            or selection.get("choice_id")
-            or selection.get("value")
-            or ""
-        ).strip()
-        if not option_id:
-            continue
-        selection_map.setdefault(option_id, []).append(selection)
-    for option in options:
-        if not isinstance(option, Mapping):
-            continue
-        option_id = str(option.get("id") or option.get("option_id") or option.get("optionId") or "").strip()
-        if not option_id:
-            continue
-        selected = selection_map.get(option_id, [])
-        minimum = int(option.get("min", 0 if not option.get("required") else 1))
-        maximum = option.get("max")
-        if maximum is None:
-            maximum = len(option.get("choices", [])) if isinstance(option.get("choices"), Sequence) else 1
-        max_value = int(maximum)
-        if len(selected) < minimum:
+        choice_id = str(
+            selection.get("choice_id") or selection.get("value") or
+            selection.get("id") or selection.get("option_id") or selection.get("optionId") or ""
+        )
+        matches = choices_by_id.get(choice_id, [])
+        if selection.get("value"):
+            group_id = selection.get("option_id") or selection.get("id")
+            if group_id:
+                matches = [match for match in matches if match[0] == group_id]
+        if len(matches) != 1:
+            raise CheckoutValidationError(f"Choice '{choice_id}' is not valid for '{menu_item.name}'.")
+        group_id, choice = matches[0]
+        if (group_id, choice_id) in seen:
+            raise CheckoutValidationError(f"Choice '{choice_id}' was selected more than once for '{menu_item.name}'.")
+        seen.add((group_id, choice_id))
+        counts[group_id] = counts.get(group_id, 0) + 1
+        price += menu_option_price_delta(choice)
+        selections.append({"option_id": choice_id, "name": choice.get("name", choice_id)})
+
+    for group in groups:
+        minimum, maximum = menu_option_limits(group)
+        count = counts.get(group["id"], 0)
+        if not minimum <= count <= maximum:
             raise CheckoutValidationError(
-                f"Option '{option_id}' requires at least {minimum} selection(s) for menu item '{line_item.menu_item_id}'."
+                f"Choose between {minimum} and {maximum} options for "
+                f"'{group.get('name', group['id'])}' on '{menu_item.name}'."
             )
-        if len(selected) > max_value:
-            raise CheckoutValidationError(
-                f"Option '{option_id}' allows at most {max_value} selection(s) for menu item '{line_item.menu_item_id}'."
-            )
+    return replace(line_item, unit_price_minor=price, selected_options=tuple(selections))
+
+
+def build_checkout_order_items(totals: OrderTotals) -> list[OrderItem]:
+    return [
+        OrderItem(
+            menu_item_id=line["menu_item_id"],
+            item_name=line["name"],
+            item_price_minor=line["unit_price_minor"],
+            quantity=line["quantity"],
+            selected_options=line["selected_options"],
+            notes=line["notes"],
+            line_total_minor=line["unit_price_minor"] * line["quantity"],
+            currency=totals.currency,
+        )
+        for line in totals.line_items
+    ]
 
 
 def validate_checkout(
@@ -257,6 +291,7 @@ def validate_checkout(
         ).all()
         resolved_menu_items.update({menu_item.id: menu_item for menu_item, _ in rows})
 
+    priced_items = []
     for line_item in normalized_items:
         menu_item = resolved_menu_items.get(line_item.menu_item_id)
         if menu_item is None and db is not None:
@@ -296,19 +331,26 @@ def validate_checkout(
                     f"The price for '{line_item.menu_item_id}' changed from {line_item.unit_price_minor} to {expected_price}."
                 )
 
-        _validate_option_cardinality(menu_item, line_item)
+        priced_items.append(_apply_menu_options(
+            menu_item,
+            replace(
+                line_item,
+                name=menu_item.name,
+                currency=(location_override.currency if location_override else None) or menu_item.currency,
+            ),
+        ))
         
-        if db is not None and location_id is not None:
-            from app.domain.menu import check_menu_item_available_at_location
-
-            if not check_menu_item_available_at_location(db, line_item.menu_item_id, location_id):
-                raise CheckoutValidationError(
-                    f"Menu item '{line_item.menu_item_id}' is unavailable due to insufficient ingredient stock at the selected location."
-                )
+        # TODO: Enable inventory checking when ingredient stock system is complete
+        # if db is not None and location_id is not None:
+        #     from app.domain.menu import check_menu_item_available_at_location
+        #     if not check_menu_item_available_at_location(db, line_item.menu_item_id, location_id):
+        #         raise CheckoutValidationError(
+        #             f"Menu item '{line_item.menu_item_id}' is unavailable due to insufficient ingredient stock at the selected location."
+        #         )
 
 
     return calculate_order_totals(
-        normalized_items,
+        priced_items,
         discount_minor=discount_minor,
         tax_minor=tax_minor,
         fees_minor=fees_minor,

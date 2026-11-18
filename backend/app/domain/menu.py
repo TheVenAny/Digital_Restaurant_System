@@ -143,4 +143,24 @@ def check_menu_item_available_at_location(
     return True
 
 
+def menu_option_choices(group: dict[str, Any]) -> list[dict[str, Any]]:
+    return [
+        {"id": choice, "name": choice} if isinstance(choice, str) else choice
+        for choice in group.get("selections", group.get("choices", []))
+    ]
+
+
+def menu_option_limits(group: dict[str, Any]) -> tuple[int, int]:
+    minimum = max(
+        int(group.get("minSelections", group.get("min", 0))),
+        int(bool(group.get("required"))),
+    )
+    maximum = int(group.get("maxSelections", group.get("max", 1)))
+    return minimum, maximum
+
+
+def menu_option_price_delta(choice: dict[str, Any]) -> int:
+    return int(choice.get("price_delta_minor", (choice.get("priceAdjustment") or {}).get("amountMinor", 0)))
+
+
 __all__ = ["MenuItem", "MenuItemLocation", "MenuIngredient", "get_location_menu", "get_menu_ingredients", "check_menu_item_available_at_location"]

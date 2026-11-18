@@ -41,7 +41,8 @@ def api() -> Iterator[tuple[TestClient, sessionmaker[Session]]]:
     engine.dispose()
 
 
-def test_submit_dine_in_order_requires_active_table_session(api) -> None:
+@pytest.mark.parametrize("fulfillment", ["dine_in", "pickup"])
+def test_order_saves_and_prices_selected_ingredients(api, fulfillment: str) -> None:
     client, test_sessions = api
     with test_sessions() as db:
         db.add(
@@ -59,6 +60,13 @@ def test_submit_dine_in_order_requires_active_table_session(api) -> None:
                 name="Burger",
                 price_minor=1200,
                 currency="USD",
+                options=[{
+                    "id": "toppings",
+                    "name": "Toppings",
+                    "selections": [
+                        {"id": "extra-cheese", "name": "Extra cheese", "price_delta_minor": 100},
+                    ],
+                }],
             )
         )
         db.add(
@@ -74,17 +82,34 @@ def test_submit_dine_in_order_requires_active_table_session(api) -> None:
         db.add(DiningTableSession(table_id="table-1", guest_count=2, status="active"))
         db.commit()
 
-    response = client.post(
-        "/api/v1/tables/table-1/orders",
-        json={"items": [{"menuItemId": "burger", "quantity": 2, "optionIds": ["extra-cheese"]}]},
-    )
+    line = {"menuItemId": "burger", "quantity": 2, "optionIds": ["extra-cheese"]}
+    if fulfillment == "dine_in":
+        response = client.post("/api/v1/tables/table-1/orders", json={"items": [line]})
+    else:
+        response = client.post(
+            "/api/v1/orders",
+            headers={"Idempotency-Key": "customized-pickup-order"},
+            json={
+                "locationId": "restaurant",
+                "fulfillmentMethod": "pickup",
+                "items": [{**line, "unitPriceMinor": 1200}],
+            },
+        )
 
     assert response.status_code == 201
     payload = response.json()
     assert payload["locationId"] == "restaurant"
-    assert payload["fulfillmentMethod"] == "dine_in"
+    assert payload["fulfillmentMethod"] == fulfillment
     assert payload["items"][0]["optionIds"] == ["extra-cheese"]
-    assert payload["total"] == {"amountMinor": 2400, "currency": "USD"}
+    assert payload["items"][0]["optionLabels"] == ["Extra cheese"]
+    assert payload["total"] == {"amountMinor": 2600, "currency": "USD"}
+    with test_sessions() as db:
+        order = db.get(Order, payload["id"])
+        assert order is not None
+        assert order.items[0].line_total_minor == 2600
+        assert order.items[0].selected_options == [
+            {"option_id": "extra-cheese", "name": "Extra cheese"},
+        ]
 
 
 def test_submit_dine_in_order_rejects_inactive_table(api) -> None:

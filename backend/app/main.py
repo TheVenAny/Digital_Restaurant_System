@@ -12,8 +12,10 @@ from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from starlette.types import ASGIApp
 
 from app.api import api_router
 from app.events import (
@@ -82,6 +84,17 @@ def _build_logger() -> logging.Logger:
 logger = _build_logger()
 
 
+class RestaurantApp(FastAPI):
+    def build_middleware_stack(self) -> ASGIApp:
+        return CORSMiddleware(
+            super().build_middleware_stack(),
+            allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
+            allow_credentials=True,
+            allow_methods=["*"],
+            allow_headers=["*"],
+        )
+
+
 def create_app(
     *,
     authorize_subscription: SubscriptionAuthorizer | None = None,
@@ -109,7 +122,7 @@ def create_app(
         else:
             yield
 
-    app = FastAPI(
+    app = RestaurantApp(
         title="Restaurant Digital Platform",
         version="1.0.0",
         description="API for ordering, staff operations, and operational coordination.",

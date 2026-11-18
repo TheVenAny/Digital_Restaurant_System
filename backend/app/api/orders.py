@@ -12,11 +12,16 @@ from app.auth.jwt import AuthIdentity, JwtSettings, decode_access_token
 from app.db.session import get_db
 from app.domain.common import ensure_utc, generate_opaque_id, utc_isoformat
 from app.domain.locations import get_active_location
-from app.domain.menu import MenuItem
-from app.domain.orders.models import Order, OrderItem, Payment
+from app.domain.orders.models import Order, OrderStatusUpdate, Payment
 from app.services.fulfillment import FulfillmentValidationError
-from app.services.operational_events import publish_order_created_event
-from app.services.orders import CheckoutValidationError, validate_checkout
+from app.services.inventory import consume_ingredients_for_order
+from app.services.meal_tracking import serialize_meal_prep, start_meal_prep_tracking
+from app.services.operational_events import (
+    publish_order_created_event,
+    publish_order_payment_changed_event,
+    publish_order_status_changed_event,
+)
+from app.services.orders import CheckoutValidationError, build_checkout_order_items, validate_checkout
 from app.services.rewards import apply_reward_to_order
 
 router = APIRouter(tags=["Orders"])
@@ -25,6 +30,7 @@ router = APIRouter(tags=["Orders"])
 class OrderLineInput(BaseModel):
     menuItemId: str
     quantity: int = Field(default=1, ge=1, le=50)
+    unitPriceMinor: int | None = Field(default=None, ge=0)
     optionIds: list[str] = Field(default_factory=list)
     notes: str | None = None
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
@@ -103,6 +109,7 @@ def _serialize_order(order: Order, *, include_tracking_token: bool = False) -> d
     location_name = order.location_id
     items: list[dict[str, Any]] = []
     for item in order.items:
+        meal_tracking = serialize_meal_prep(item, order_status=order.status)
         items.append(
             {
                 "menuItemId": item.menu_item_id,
@@ -114,6 +121,12 @@ def _serialize_order(order: Order, *, include_tracking_token: bool = False) -> d
                     for choice in item.selected_options
                     if isinstance(choice, dict)
                 ],
+                "optionLabels": [
+                    choice["name"] for choice in item.selected_options
+                    if isinstance(choice, dict) and choice.get("name")
+                ],
+                "prepStatus": meal_tracking["prepStatus"],
+                "prepSteps": meal_tracking["prepSteps"],
             }
         )
     payload: dict[str, Any] = {
@@ -126,6 +139,7 @@ def _serialize_order(order: Order, *, include_tracking_token: bool = False) -> d
         "items": items,
         "total": {"amountMinor": order.total_minor, "currency": order.currency},
         "updatedAt": utc_isoformat(order.updated_at),
+        "estimateMinutes": order.estimate_minutes,
         "estimatedFulfillmentAt": (
             utc_isoformat(order.confirmed_fulfillment_at)
             if order.confirmed_fulfillment_at is not None
@@ -189,6 +203,9 @@ async def create_order(
         ) from exc
 
     identity = _load_auth_identity(request)
+
+    order_items = build_checkout_order_items(totals)
+
     order = Order(
         id=generate_opaque_id("ord_"),
         customer_id=identity.subject if identity is not None else None,
@@ -205,30 +222,10 @@ async def create_order(
         tip_minor=totals.tip_minor,
         total_minor=totals.total_minor,
         currency=totals.currency,
+        items=order_items,
     )
     db.add(order)
     db.flush()
-
-    for item in payload.items:
-        menu_item = db.get(MenuItem, item.menuItemId)
-        if menu_item is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Menu item '{item.menuItemId}' was not found.",
-            )
-        quantity = max(1, item.quantity)
-        item_record = OrderItem(
-            order_id=order.id,
-            menu_item_id=item.menuItemId,
-            item_name=menu_item.name,
-            item_price_minor=int(menu_item.price_minor),
-            quantity=quantity,
-            selected_options=[{"option_id": option_id} for option_id in item.optionIds],
-            notes=item.notes,
-            line_total_minor=int(menu_item.price_minor) * quantity,
-            currency=totals.currency,
-        )
-        order.items.append(item_record)
 
     payment = Payment(
         order_id=order.id,
@@ -268,12 +265,93 @@ async def get_order(
             detail="Order not found.",
         )
 
+    return _serialize_order(order)
+
+
+class SimulatePaymentRequest(BaseModel):
+    outcome: Literal["paid", "failed"] = "paid"
+    model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+
+@router.post(
+    "/orders/{orderId}/payment/simulate",
+    status_code=status.HTTP_200_OK,
+    summary="Simulate the hosted payment outcome for an order (demo/testing)",
+)
+async def simulate_order_payment(
+    orderId: str,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    payload: SimulatePaymentRequest | None = None,
+) -> dict[str, Any]:
+    """Complete the hosted payment flow without a real payment provider.
+
+    Marks the latest payment as paid (or failed) and, on success, transitions
+    the order from pending_payment to accepted so the customer can track it.
+    """
+    order = db.get(Order, orderId)
+    if order is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Order not found.",
+        )
+
     if _authorize_order_access(request=request, order=order) is None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="The order access token or active bearer identity is required.",
         )
 
+    if not order.payments:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The order has no payment to simulate.",
+        )
+
+    payment = order.payments[-1]
+    if payment.status == "paid":
+        # Already completed; keep the endpoint idempotent.
+        return _serialize_order(order)
+
+    outcome = payload.outcome if payload is not None else "paid"
+    previous_order_status = order.status
+
+    if outcome == "paid":
+        payment.status = "paid"
+        if order.status == "pending_payment":
+            order.status = "accepted"
+            order.status_updates.append(
+                OrderStatusUpdate(
+                    previous_status=previous_order_status,
+                    new_status="accepted",
+                    actor="payment:simulated",
+                    source="system",
+                )
+            )
+            db.flush()
+            try:
+                consume_ingredients_for_order(
+                    db,
+                    [(item.menu_item_id, item.quantity) for item in order.items],
+                    order.location_id,
+                    order.id,
+                )
+            except ValueError as exc:
+                db.rollback()
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"Cannot accept order: {exc}",
+                ) from exc
+            start_meal_prep_tracking(db, order)
+    else:
+        payment.status = "failed"
+
+    publish_order_payment_changed_event(db, order)
+    if order.status != previous_order_status:
+        publish_order_status_changed_event(db, order, previous_order_status)
+
+    db.commit()
+    db.refresh(order)
     return _serialize_order(order)
 
 

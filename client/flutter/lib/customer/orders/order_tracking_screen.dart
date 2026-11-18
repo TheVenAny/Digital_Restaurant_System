@@ -84,6 +84,11 @@ class PrivateOrderTrackingScreen extends StatelessWidget {
                       );
                     },
                   ),
+                  if (order.status != CustomerOrderStatus.cancelled &&
+                      order.items.any((line) => line.prepSteps.isNotEmpty)) ...[
+                    const SizedBox(height: 16),
+                    _MealPrepTracker(order: order),
+                  ],
                 ],
               ),
             ),
@@ -255,6 +260,169 @@ class _StatusProgress extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _MealPrepTracker extends StatelessWidget {
+  const _MealPrepTracker({required this.order});
+
+  final OrderTrackingViewData order;
+
+  @override
+  Widget build(BuildContext context) {
+    final meals = order.items
+        .where((line) => line.prepSteps.isNotEmpty)
+        .toList(growable: false);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              'Meal preparation',
+              style: Theme.of(context).textTheme.titleLarge,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Each meal is tracked through every kitchen step with its own '
+              'estimated times.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            for (final meal in meals) ...[
+              const SizedBox(height: 14),
+              _MealPrepMeal(meal: meal),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MealPrepMeal extends StatelessWidget {
+  const _MealPrepMeal({required this.meal});
+
+  final TrackedOrderLine meal;
+
+  @override
+  Widget build(BuildContext context) {
+    final totalMinutes = meal.prepSteps.fold<int>(
+      0,
+      (sum, step) => sum + step.estimatedMinutes,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                '${meal.quantity}× ${meal.displayName}',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
+            if (meal.prepStatus case final MealPrepStepStatus status)
+              _MealPrepStatusChip(status: status),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          'Estimated prep time: $totalMinutes min',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        const SizedBox(height: 6),
+        for (final step in meal.prepSteps) _MealPrepStepRow(step: step),
+      ],
+    );
+  }
+}
+
+class _MealPrepStatusChip extends StatelessWidget {
+  const _MealPrepStatusChip({required this.status});
+
+  final MealPrepStepStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final (background, foreground) = switch (status) {
+      MealPrepStepStatus.completed => (
+        colorScheme.primaryContainer,
+        colorScheme.onPrimaryContainer,
+      ),
+      MealPrepStepStatus.inProgress => (
+        colorScheme.tertiaryContainer,
+        colorScheme.onTertiaryContainer,
+      ),
+      MealPrepStepStatus.pending => (
+        colorScheme.surfaceContainerHighest,
+        colorScheme.onSurfaceVariant,
+      ),
+    };
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        child: Text(
+          status.label,
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: foreground),
+        ),
+      ),
+    );
+  }
+}
+
+class _MealPrepStepRow extends StatelessWidget {
+  const _MealPrepStepRow({required this.step});
+
+  final TrackedMealPrepStep step;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final icon = switch (step.status) {
+      MealPrepStepStatus.completed => Icon(
+        Icons.check_circle,
+        size: 20,
+        color: theme.colorScheme.primary,
+      ),
+      MealPrepStepStatus.inProgress => Icon(
+        Icons.timelapse,
+        size: 20,
+        color: theme.colorScheme.tertiary,
+      ),
+      MealPrepStepStatus.pending => const Icon(Icons.circle_outlined, size: 20),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          icon,
+          const SizedBox(width: 10),
+          Expanded(child: Text(step.step)),
+          Text(
+            step.status == MealPrepStepStatus.inProgress &&
+                    step.estimatedCompletionAt != null
+                ? 'est. ${step.estimatedMinutes} min · done by '
+                      '${_formatTime(step.estimatedCompletionAt!)}'
+                : 'est. ${step.estimatedMinutes} min',
+            style: theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatTime(DateTime value) {
+    final local = value.toLocal();
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '${local.hour}:$minute';
   }
 }
 

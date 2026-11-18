@@ -19,7 +19,8 @@ from app.domain.menu import MenuItem, MenuItemLocation
 from app.domain.orders.models import Order, OrderItem
 from app.services.billing import BillingError, checkout_table_bill, get_table_bill
 from app.services.dining_events import publish_open_service_request_event
-from app.services.orders import CheckoutValidationError, validate_checkout
+from app.services.meal_tracking import serialize_meal_prep
+from app.services.orders import CheckoutValidationError, build_checkout_order_items, validate_checkout
 
 router = APIRouter(tags=["Dining"])
 
@@ -77,7 +78,7 @@ def _normalize_idempotency_key(value: str | None) -> str:
     return key
 
 
-def _serialize_order_item(item: OrderItem) -> dict[str, Any]:
+def _serialize_order_item(item: OrderItem, *, order_status: str) -> dict[str, Any]:
     option_ids: list[str] = []
     for choice in item.selected_options:
         if not isinstance(choice, dict):
@@ -91,12 +92,19 @@ def _serialize_order_item(item: OrderItem) -> dict[str, Any]:
         )
         if option_id:
             option_ids.append(str(option_id))
+    meal_tracking = serialize_meal_prep(item, order_status=order_status)
     return {
         "menuItemId": item.menu_item_id,
         "quantity": item.quantity,
         "name": item.item_name,
         "notes": item.notes,
         "optionIds": option_ids,
+        "optionLabels": [
+            choice["name"] for choice in item.selected_options
+            if isinstance(choice, dict) and choice.get("name")
+        ],
+        "prepStatus": meal_tracking["prepStatus"],
+        "prepSteps": meal_tracking["prepSteps"],
     }
 
 
@@ -110,7 +118,10 @@ def _serialize_order(order: Order) -> dict[str, Any]:
         "fulfillmentMethod": order.fulfillment_method,
         "status": order.status,
         "paymentStatus": payment_status,
-        "items": [_serialize_order_item(item) for item in order.items],
+        "items": [
+            _serialize_order_item(item, order_status=order.status)
+            for item in order.items
+        ],
         "total": {"amountMinor": order.total_minor, "currency": order.currency},
         "estimatedFulfillmentAt": None,
         "paymentAction": None,
@@ -318,9 +329,6 @@ def create_dining_order(
                 "quantity": item.quantity,
                 "optionIds": item.optionIds,
                 "notes": item.notes,
-                "selected_options": [
-                    {"id": option_id, "option_id": option_id} for option_id in item.optionIds
-                ],
                 "unit_price_minor": int(unit_price_minor),
                 "currency": menu_item.currency,
             }
@@ -339,31 +347,7 @@ def create_dining_order(
             detail=str(exc),
         ) from exc
 
-    order_items: list[OrderItem] = []
-    for line in payload.items:
-        menu_item = db.get(MenuItem, line.menuItemId)
-        if menu_item is None:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Menu item '{line.menuItemId}' was not found.",
-            )
-
-        option_ids = line.optionIds or []
-        selected_options = [{"option_id": option_id, "id": option_id} for option_id in option_ids]
-        unit_price_minor = menu_item.price_minor
-        order_items.append(
-            OrderItem(
-                menu_item_id=menu_item.id,
-                item_name=menu_item.name,
-                item_price_minor=unit_price_minor,
-                quantity=line.quantity,
-                selected_options=selected_options,
-                notes=line.notes,
-                line_total_minor=unit_price_minor * line.quantity,
-                currency=totals.currency,
-                ingredient_use_snapshot=[],
-            )
-        )
+    order_items = build_checkout_order_items(totals)
 
     order = Order(
         id=generate_opaque_id("ord_"),

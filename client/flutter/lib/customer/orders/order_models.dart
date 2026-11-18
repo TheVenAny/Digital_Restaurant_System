@@ -60,6 +60,72 @@ enum TrackedFulfillmentMethod {
   }
 }
 
+enum MealPrepStepStatus {
+  pending('pending', 'Pending'),
+  inProgress('in_progress', 'In progress'),
+  completed('completed', 'Completed');
+
+  const MealPrepStepStatus(this.wireName, this.label);
+
+  final String wireName;
+  final String label;
+
+  static MealPrepStepStatus fromWireName(String value) {
+    return values.firstWhere(
+      (status) => status.wireName == value,
+      orElse: () => throw FormatException('Unknown prep step status: $value'),
+    );
+  }
+}
+
+/// One kitchen preparation step for a meal, with its unique estimated time.
+final class TrackedMealPrepStep {
+  const TrackedMealPrepStep({
+    required this.step,
+    required this.sequence,
+    required this.estimatedMinutes,
+    required this.status,
+    this.startedAt,
+    this.estimatedCompletionAt,
+  });
+
+  factory TrackedMealPrepStep.fromJson(Map<String, Object?> json) {
+    final step = json['step'];
+    final sequence = json['sequence'];
+    final estimatedMinutes = json['estimatedMinutes'];
+    final status = json['status'];
+    if (step is! String ||
+        step.isEmpty ||
+        sequence is! int ||
+        estimatedMinutes is! int ||
+        estimatedMinutes < 1 ||
+        status is! String) {
+      throw const FormatException('Invalid meal prep step');
+    }
+    final startedAtValue = json['startedAt'];
+    final estimatedCompletionAtValue = json['estimatedCompletionAt'];
+    return TrackedMealPrepStep(
+      step: step,
+      sequence: sequence,
+      estimatedMinutes: estimatedMinutes,
+      status: MealPrepStepStatus.fromWireName(status),
+      startedAt: startedAtValue is String
+          ? DateTime.tryParse(startedAtValue)?.toUtc()
+          : null,
+      estimatedCompletionAt: estimatedCompletionAtValue is String
+          ? DateTime.tryParse(estimatedCompletionAtValue)?.toUtc()
+          : null,
+    );
+  }
+
+  final String step;
+  final int sequence;
+  final int estimatedMinutes;
+  final MealPrepStepStatus status;
+  final DateTime? startedAt;
+  final DateTime? estimatedCompletionAt;
+}
+
 /// Secret guest capability used by T023 when requesting a private order.
 ///
 /// The token is deliberately omitted from [toString] so diagnostics do not
@@ -108,11 +174,15 @@ final class TrackedOrderLine {
     required this.menuItemId,
     required this.quantity,
     this.name,
+    this.prepStatus,
+    this.prepSteps = const [],
   });
 
   final String menuItemId;
   final int quantity;
   final String? name;
+  final MealPrepStepStatus? prepStatus;
+  final List<TrackedMealPrepStep> prepSteps;
 
   String get displayName =>
       name?.trim().isNotEmpty == true ? name! : 'Menu item $menuItemId';
@@ -186,10 +256,24 @@ final class OrderTrackingViewData {
             if (menuItemId is! String || quantity is! int || quantity < 1) {
               throw const FormatException('Invalid tracked order line');
             }
+            final prepStatusValue = line['prepStatus'];
+            final prepStepsValue = line['prepSteps'];
             return TrackedOrderLine(
               menuItemId: menuItemId,
               quantity: quantity,
               name: line['name'] as String?,
+              prepStatus: prepStatusValue is String
+                  ? MealPrepStepStatus.fromWireName(prepStatusValue)
+                  : null,
+              prepSteps: prepStepsValue is List
+                  ? prepStepsValue
+                        .map(
+                          (rawStep) => TrackedMealPrepStep.fromJson(
+                            Map<String, Object?>.from(rawStep as Map),
+                          ),
+                        )
+                        .toList(growable: false)
+                  : const [],
             );
           })
           .toList(growable: false),

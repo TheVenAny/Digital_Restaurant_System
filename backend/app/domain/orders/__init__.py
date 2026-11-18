@@ -1,7 +1,9 @@
 """Persistent order-domain models for customer orders, payments, and status history."""
 
 from .models import (
+    MEAL_PREP_STEPS,
     FulfillmentMethod,
+    MealPrepStep,
     Order,
     OrderItem,
     OrderStatus,
@@ -15,7 +17,9 @@ from .models import (
 )
 
 __all__ = [
+    "MEAL_PREP_STEPS",
     "FulfillmentMethod",
+    "MealPrepStep",
     "Order",
     "OrderItem",
     "OrderStatus",

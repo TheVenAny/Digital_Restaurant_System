@@ -783,6 +783,8 @@ components:
           maximum: 50
         optionIds:
           type: array
+          description: Choice IDs from this menu item, not option group IDs. Required groups and selection limits apply per line. The server applies the configured price adjustment for each choice.
+          uniqueItems: true
           items:
             type: string
         notes:

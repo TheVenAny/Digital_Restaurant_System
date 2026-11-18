@@ -80,3 +80,36 @@ def test_validate_checkout_rejects_unavailable_or_mismatched_data() -> None:
             location=closed_location,
             menu_items={"burger": menu_item},
         )
+
+
+@pytest.mark.parametrize(
+    ("option_ids", "error"),
+    [
+        ([], "Choose between 1 and 1"),
+        (["single", "ranch"], "is not valid"),
+        (["single", "bacon", "bacon"], "selected more than once"),
+        (["single", "double"], "Choose between 1 and 1"),
+    ],
+)
+def test_checkout_rejects_invalid_ingredient_choices(option_ids, error) -> None:
+    location = Location(
+        id="restaurant",
+        name="Restaurant",
+        type="restaurant",
+        service_availability="open",
+    )
+    burger = MenuItem(
+        id="burger",
+        name="Burger",
+        price_minor=1000,
+        options=[
+            {"id": "size", "required": True, "choices": ["single", "double"]},
+            {"id": "toppings", "choices": ["bacon"]},
+        ],
+    )
+    with pytest.raises(CheckoutValidationError, match=error):
+        validate_checkout(
+            items=[{"menuItemId": burger.id, "unitPriceMinor": 1000, "optionIds": option_ids}],
+            location=location,
+            menu_items={burger.id: burger},
+        )

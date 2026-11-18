@@ -12,6 +12,7 @@ from app.domain.orders.models import Order, OrderItem, OrderStatusUpdate, Paymen
 from app.domain.orders.webhooks import ProcessedPaymentWebhook
 from app.integrations.payments import PaymentGateway
 from app.services.inventory import consume_ingredients_for_order
+from app.services.meal_tracking import start_meal_prep_tracking
 from app.services.operational_events import (
     publish_order_payment_changed_event,
     publish_order_status_changed_event,
@@ -145,6 +146,8 @@ def process_payment_webhook(
                         raise PaymentWebhookError(
                             f"Cannot accept order: {str(exc)}"
                         ) from exc
+
+                    start_meal_prep_tracking(db, order)
             elif payment_status == "failed":
                 if payment.status != "paid":
                     payment.status = "failed"

@@ -194,7 +194,10 @@ class _OrderOverview extends StatelessWidget {
             for (final line in order.lines)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
-                child: Text('${line.quantity}× ${line.name}'),
+                child: Text([
+                  '${line.quantity}× ${line.name}',
+                  if (line.optionLabels.isNotEmpty) line.optionLabels.join(', '),
+                ].join('\n')),
               ),
           ],
         ),

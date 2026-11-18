@@ -16,7 +16,7 @@ from app.domain.locations import (
     get_active_location,
     is_location_stale,
 )
-from app.domain.menu import get_location_menu
+from app.domain.menu import get_location_menu, menu_option_choices, menu_option_limits, menu_option_price_delta
 
 router = APIRouter(tags=["Locations", "Menu"])
 
@@ -45,6 +45,39 @@ class LocationResponse(ApiModel):
 class MoneyResponse(ApiModel):
     amount_minor: int = Field(alias="amountMinor", ge=0)
     currency: str = Field(pattern=r"^[A-Z]{3}$")
+
+
+def _transform_options_for_client(options: list[dict[str, Any]], currency: str) -> list[dict[str, Any]]:
+    """Expose menu choice limits and minor-unit prices to the customer app."""
+    transformed = []
+    for option in options:
+        minimum, maximum = menu_option_limits(option)
+        transformed_option = {
+            'id': option.get('id'),
+            'name': option.get('name'),
+            'required': option.get('required', False),
+            'minSelections': minimum,
+            'maxSelections': maximum,
+            'choices': []
+        }
+
+        for selection in menu_option_choices(option):
+            choice = {
+                'id': selection.get('id'),
+                'name': selection.get('name', selection['id']),
+            }
+            # Only include priceAdjustment if there's a delta
+            price_delta = menu_option_price_delta(selection)
+            if price_delta != 0:
+                choice['priceAdjustment'] = {
+                    'amountMinor': price_delta,
+                    'currency': currency,
+                }
+            transformed_option['choices'].append(choice)
+
+        transformed.append(transformed_option)
+
+    return transformed
 
 
 class MenuItemResponse(ApiModel):
@@ -124,13 +157,15 @@ def get_menu(
         )
         currency = item_location.currency or item.currency
         price = Money(price_minor, currency)
+        transformed_options = _transform_options_for_client(item.options, currency)
+
         menu.append(
             MenuItemResponse(
                 id=item.id,
                 name=item.name,
                 price=MoneyResponse(amountMinor=price.amount, currency=price.currency),
                 available=item_location.available and location_is_open,
-                options=item.options,
+                options=transformed_options,
                 dietary_attributes=item.dietary_attributes,
                 nutrition=item.nutrition,
                 allergen_information=item.allergen_information,

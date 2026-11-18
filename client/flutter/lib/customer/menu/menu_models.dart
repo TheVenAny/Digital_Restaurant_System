@@ -100,6 +100,8 @@ final class MenuOptionGroup {
   final bool required;
   final int minSelections;
   final int maxSelections;
+
+  int get minimum => required && minSelections == 0 ? 1 : minSelections;
 }
 
 /// Nutrition values supplied by restaurant management.
@@ -181,4 +183,12 @@ final class CustomerMenuItem {
   final List<String> dietaryAttributes;
   final NutritionFacts? nutrition;
   final String? allergenInformation;
+
+  MenuMoney priceWithChoices(Iterable<MenuOptionChoice> choices) => MenuMoney(
+    amountMinor: choices.fold(
+      price.amountMinor,
+      (amount, choice) => amount + (choice.priceAdjustment?.amountMinor ?? 0),
+    ),
+    currency: price.currency,
+  );
 }

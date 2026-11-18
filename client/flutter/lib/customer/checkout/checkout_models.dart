@@ -183,6 +183,7 @@ final class HostedPaymentViewData {
     required this.state,
     this.redirectUri,
     this.detail,
+    this.trackingAccessToken,
   });
 
   factory HostedPaymentViewData.fromJson(Map<String, Object?> json) {
@@ -190,6 +191,7 @@ final class HostedPaymentViewData {
     final state = json['state'];
     final redirectUri = json['redirectUri'];
     final detail = json['detail'];
+    final trackingAccessToken = json['trackingAccessToken'];
     if (orderId is! String || orderId.isEmpty || state is! String) {
       throw const FormatException('Invalid hosted payment payload');
     }
@@ -198,6 +200,8 @@ final class HostedPaymentViewData {
       state: HostedPaymentState.fromWireName(state),
       redirectUri: redirectUri is String ? Uri.tryParse(redirectUri) : null,
       detail: detail is String ? detail : null,
+      trackingAccessToken:
+          trackingAccessToken is String ? trackingAccessToken : null,
     );
   }
 
@@ -205,4 +209,7 @@ final class HostedPaymentViewData {
   final HostedPaymentState state;
   final Uri? redirectUri;
   final String? detail;
+
+  /// Private token granting guest access to track the order.
+  final String? trackingAccessToken;
 }
