@@ -15,14 +15,19 @@ final class CustomerAccountController extends ChangeNotifier {
   CustomerPreferenceSnapshot _preferences;
   List<AccountOrderSummary> _orders = const [];
   RewardAdjustedOrderSummary? _rewardAdjustedOrder;
+  RewardAccountSnapshot? _rewards;
   bool _isBusy = false;
   String? _errorMessage;
 
   CustomerPreferenceSnapshot get preferences => _preferences;
   List<AccountOrderSummary> get orders => _orders;
   RewardAdjustedOrderSummary? get rewardAdjustedOrder => _rewardAdjustedOrder;
+  RewardAccountSnapshot? get rewards => _rewards;
   bool get isBusy => _isBusy;
   String? get errorMessage => _errorMessage;
+
+  Future<void> loadPreferences() =>
+      _run(() async => _preferences = await _gateway.loadPreferences());
 
   Future<void> savePreferences(CustomerPreferenceDraft draft) =>
       _run(() async => _preferences = await _gateway.savePreferences(draft));
@@ -30,6 +35,9 @@ final class CustomerAccountController extends ChangeNotifier {
   Future<void> loadOrderHistory() => _run(() async {
     _orders = List.unmodifiable(await _gateway.loadOrderHistory());
   });
+
+  Future<void> loadRewards() =>
+      _run(() async => _rewards = await _gateway.loadRewards());
 
   Future<void> applyReward({
     required String orderId,

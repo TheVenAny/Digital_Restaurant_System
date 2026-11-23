@@ -2,6 +2,8 @@ import '../../shared/data/rest_client.dart';
 import 'inventory_models.dart';
 
 abstract interface class InventoryGateway {
+  Future<List<InventoryBalanceSnapshot>> loadInventory(String locationId);
+
   Future<InventoryBalanceSnapshot> adjustInventory({
     required String locationId,
     required String ingredientId,
@@ -14,6 +16,30 @@ final class InventoryApi implements InventoryGateway {
   const InventoryApi(this._client);
 
   final RestClient _client;
+
+  @override
+  Future<List<InventoryBalanceSnapshot>> loadInventory(
+    String locationId,
+  ) async {
+    try {
+      final response = await _client.get<List<InventoryBalanceSnapshot>>(
+        '/manager/locations/${Uri.encodeComponent(locationId)}/inventory',
+        decode: (json) {
+          if (json is! List) throw const FormatException('Expected a list');
+          return json
+              .map((item) => _decodeBalance(_object(item, 'inventory balance')))
+              .where((balance) => balance.locationId == locationId)
+              .toList(growable: false);
+        },
+      );
+      return response.data;
+    } on ApiHttpException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) {
+        throw InventoryAccessDeniedException(error.message);
+      }
+      rethrow;
+    }
+  }
 
   @override
   Future<InventoryBalanceSnapshot> adjustInventory({
@@ -52,7 +78,7 @@ final class InventoryApi implements InventoryGateway {
       locationName: _string(json, 'locationName'),
       quantity: _number(json, 'quantity'),
       unit: _string(json, 'unit'),
-      lowStockThreshold: _number(json, 'lowStockThreshold'),
+      lowStockThreshold: _nonNegativeNumber(json, 'lowStockThreshold'),
       updatedAt: _dateTime(json, 'updatedAt'),
     );
   }
@@ -72,8 +98,14 @@ final class InventoryApi implements InventoryGateway {
 
   static double _number(Map<String, Object?> json, String key) {
     final value = json[key];
-    if (value is! num || value < 0) throw FormatException('Invalid $key');
+    if (value is! num) throw FormatException('Invalid $key');
     return value.toDouble();
+  }
+
+  static double _nonNegativeNumber(Map<String, Object?> json, String key) {
+    final value = _number(json, key);
+    if (value < 0) throw FormatException('Invalid $key');
+    return value;
   }
 
   static DateTime _dateTime(Map<String, Object?> json, String key) {

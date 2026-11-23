@@ -107,7 +107,14 @@ void main() {
         requests[0].url.path,
         '/api/v1/manager/locations/truck-1/operations',
       );
-      expect(jsonDecode(requests[0].body)['maxConcurrentOrders'], 20);
+      final operationsBody =
+          jsonDecode(requests[0].body) as Map<String, dynamic>;
+      expect(operationsBody['capacityPerSlot'], 20);
+      expect(operationsBody['hours'], {
+        'Monday': [
+          {'open': '09:00', 'close': '17:00'},
+        ],
+      });
       expect(requests[1].method, 'PUT');
       expect(
         requests[1].url.path,

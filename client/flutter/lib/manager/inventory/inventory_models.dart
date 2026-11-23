@@ -19,8 +19,7 @@ final class InventoryBalanceSnapshot {
     required this.unit,
     required this.lowStockThreshold,
     required this.updatedAt,
-  }) : assert(quantity >= 0),
-       assert(lowStockThreshold >= 0);
+  }) : assert(lowStockThreshold >= 0);
 
   final String ingredientId;
   final String ingredientName;
@@ -32,7 +31,7 @@ final class InventoryBalanceSnapshot {
   final DateTime updatedAt;
 
   bool get isLowStock => quantity < lowStockThreshold;
-  bool get isOutOfStock => quantity == 0;
+  bool get isOutOfStock => quantity <= 0;
 
   String get formattedQuantity => '${_formatNumber(quantity)} $unit';
   String get formattedThreshold => '${_formatNumber(lowStockThreshold)} $unit';

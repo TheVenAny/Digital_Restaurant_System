@@ -7,6 +7,7 @@ class DiningServiceRequestScreen extends StatefulWidget {
   const DiningServiceRequestScreen({
     required this.session,
     required this.onSubmit,
+    this.onBack,
     this.isSubmitting = false,
     this.successMessage,
     this.errorMessage,
@@ -16,6 +17,7 @@ class DiningServiceRequestScreen extends StatefulWidget {
 
   final DiningTableSession session;
   final ValueChanged<DiningServiceRequestDraft> onSubmit;
+  final VoidCallback? onBack;
   final bool isSubmitting;
   final String? successMessage;
   final String? errorMessage;
@@ -51,7 +53,16 @@ class _DiningServiceRequestScreenState
   Widget build(BuildContext context) {
     final enabled = widget.session.canUseDigitalService && !widget.isSubmitting;
     return Scaffold(
-      appBar: AppBar(title: const Text('Request assistance')),
+      appBar: AppBar(
+        title: const Text('Request assistance'),
+        leading: widget.onBack == null
+            ? null
+            : IconButton(
+                tooltip: 'Back to dine-in menu',
+                onPressed: widget.onBack,
+                icon: const Icon(Icons.arrow_back),
+              ),
+      ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

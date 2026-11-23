@@ -59,6 +59,7 @@ final class RecoveringWebSocketClient implements LiveEventClient {
   final ApiConfig _config;
   final RestReload _reloadFromRest;
   final WebSocketConnector _connector;
+  String? _accessToken;
   final Map<ApiResource, String?> _resources = {};
   final Map<ApiResource, String> _serverSubscriptionIds = {};
   final Map<String, ApiResource> _pendingSubscriptionRequests = {};
@@ -90,6 +91,27 @@ final class RecoveringWebSocketClient implements LiveEventClient {
   Stream<Object> get errors => _errorController.stream;
   LiveConnectionState get state => _state;
   Set<ApiResource> get subscribedResources => Set.unmodifiable(_resources.keys);
+
+  /// Configures the short-lived credential used for the next connection.
+  ///
+  /// Browsers cannot set an Authorization header during a WebSocket upgrade,
+  /// so the API accepts the short-lived token on the secure connection URI.
+  void setAccessToken(String accessToken) {
+    _ensureUsable();
+    final normalized = accessToken.trim();
+    if (normalized.isEmpty) {
+      throw ArgumentError.value(
+        accessToken,
+        'accessToken',
+        'must not be empty',
+      );
+    }
+    if (_state != LiveConnectionState.disconnected &&
+        _accessToken != normalized) {
+      throw StateError('Cannot replace WebSocket credentials while connected');
+    }
+    _accessToken = normalized;
+  }
 
   @override
   Future<void> connect() async {
@@ -168,7 +190,16 @@ final class RecoveringWebSocketClient implements LiveEventClient {
 
     WebSocketChannel? channel;
     try {
-      channel = await _connector(_config.eventsUri);
+      final token = _accessToken;
+      final endpoint = token == null
+          ? _config.eventsUri
+          : _config.eventsUri.replace(
+              queryParameters: {
+                ..._config.eventsUri.queryParameters,
+                'token': token,
+              },
+            );
+      channel = await _connector(endpoint);
       if (generation != _generation || _manuallyDisconnected) {
         await channel.sink.close(status.normalClosure);
         return;
@@ -310,17 +341,19 @@ final class RecoveringWebSocketClient implements LiveEventClient {
   }
 
   bool _handleReplayUnavailable(JsonObject message) {
-    if (message['type'] != 'subscription_error' ||
+    if ((message['type'] != 'subscription_error' &&
+            message['type'] != 'error') ||
         message['code'] != 'replay_unavailable') {
       return false;
     }
     final resourceValue = message['resource'];
-    if (resourceValue is! Map) {
-      throw const FormatException('Replay error is missing its resource');
-    }
-    final resource = ApiResource.fromJson(
-      Map<String, Object?>.from(resourceValue),
-    );
+    final requestId = message['requestId'];
+    final resource = resourceValue is Map
+        ? ApiResource.fromJson(Map<String, Object?>.from(resourceValue))
+        : requestId is String
+        ? _pendingSubscriptionRequests.remove(requestId)
+        : null;
+    if (resource == null) return true;
     if (!_resources.containsKey(resource)) {
       return true;
     }
@@ -330,7 +363,10 @@ final class RecoveringWebSocketClient implements LiveEventClient {
   }
 
   bool _handleSubscriptionRejection(JsonObject message) {
-    if (message['type'] != 'subscription_error') {
+    final isSubscriptionError =
+        message['type'] == 'subscription_error' ||
+        (message['type'] == 'error' && message['code'] == 'subscription_error');
+    if (!isSubscriptionError) {
       return false;
     }
     final requestId = message['requestId'];

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'checkout_models.dart';
+import '../account/account_models.dart';
 
 class PaymentOutcomeScreen extends StatelessWidget {
   const PaymentOutcomeScreen({
@@ -9,6 +10,8 @@ class PaymentOutcomeScreen extends StatelessWidget {
     this.onCheckOrderStatus,
     this.onRetryPayment,
     this.onTrackOrder,
+    this.onApplyReward,
+    this.rewardSummary,
     super.key,
   });
 
@@ -17,6 +20,8 @@ class PaymentOutcomeScreen extends StatelessWidget {
   final VoidCallback? onCheckOrderStatus;
   final VoidCallback? onRetryPayment;
   final VoidCallback? onTrackOrder;
+  final VoidCallback? onApplyReward;
+  final RewardAdjustedOrderSummary? rewardSummary;
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +57,33 @@ class PaymentOutcomeScreen extends StatelessWidget {
                         'Order ${payment.orderId}',
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
+                      if (rewardSummary case final summary?) ...[
+                        const SizedBox(height: 16),
+                        const Divider(),
+                        _RewardTotalRow(
+                          label: 'Subtotal',
+                          value: summary.subtotal.formatted,
+                        ),
+                        _RewardTotalRow(
+                          label: 'Reward discount',
+                          value: '-${summary.rewardDiscount.formatted}',
+                        ),
+                        _RewardTotalRow(
+                          label: 'Updated total',
+                          value: summary.total.formatted,
+                          emphasized: true,
+                        ),
+                      ],
                       const SizedBox(height: 20),
+                      if (onApplyReward != null) ...[
+                        OutlinedButton.icon(
+                          key: const Key('apply-checkout-reward'),
+                          onPressed: onApplyReward,
+                          icon: const Icon(Icons.card_giftcard_outlined),
+                          label: const Text('Apply account reward'),
+                        ),
+                        const SizedBox(height: 10),
+                      ],
                       ..._buildActions(),
                     ],
                   ),
@@ -77,6 +108,13 @@ class PaymentOutcomeScreen extends StatelessWidget {
             icon: const Icon(Icons.open_in_new),
             label: const Text('Open secure payment'),
           ),
+          if (onCheckOrderStatus != null) ...[
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: onCheckOrderStatus,
+              child: const Text('I completed payment — check status'),
+            ),
+          ],
         ];
       case HostedPaymentState.verifying:
       case HostedPaymentState.unknown:
@@ -149,6 +187,32 @@ class PaymentOutcomeScreen extends StatelessWidget {
         message: 'We could not confirm whether the payment completed.',
       ),
     };
+  }
+}
+
+class _RewardTotalRow extends StatelessWidget {
+  const _RewardTotalRow({
+    required this.label,
+    required this.value,
+    this.emphasized = false,
+  });
+
+  final String label;
+  final String value;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = emphasized ? Theme.of(context).textTheme.titleMedium : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: style)),
+          Text(value, style: style),
+        ],
+      ),
+    );
   }
 }
 

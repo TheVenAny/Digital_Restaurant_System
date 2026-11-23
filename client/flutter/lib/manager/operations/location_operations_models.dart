@@ -67,12 +67,11 @@ final class DailyOperatingHours {
     );
   }
 
-  Map<String, Object?> toJson() => {
-    'day': day,
-    'closed': closed,
-    if (!closed) 'opensAt': opensAt.wireValue,
-    if (!closed) 'closesAt': closesAt.wireValue,
-  };
+  List<Map<String, String>> toJson() => closed
+      ? const []
+      : [
+          {'open': opensAt.wireValue, 'close': closesAt.wireValue},
+        ];
 }
 
 final class LocationOperationsSnapshot {
@@ -127,8 +126,8 @@ final class LocationOperationsDraft {
   Map<String, Object?> toJson() => {
     'serviceAvailability': availability.wireName,
     'serviceModes': serviceModes.map((mode) => mode.wireName).toList(),
-    'hours': hours.map((day) => day.toJson()).toList(),
-    'maxConcurrentOrders': maxConcurrentOrders,
+    'hours': {for (final day in hours) day.day: day.toJson()},
+    'capacityPerSlot': maxConcurrentOrders,
   };
 }
 

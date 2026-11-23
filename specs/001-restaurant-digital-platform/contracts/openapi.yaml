@@ -401,6 +401,19 @@ paths:
           description: Request is open and visible to assigned service staff
         "409":
           description: Table is inactive or has no service assignment
+  /manager/locations/{locationId}/inventory:
+    get:
+      tags: [Management]
+      summary: List location-specific inventory balances and low-stock states
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: "#/components/parameters/LocationId"
+      responses:
+        "200":
+          description: Inventory balances for the authorized location
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /manager/locations/{locationId}/inventory/{ingredientId}:
     patch:
       tags: [Management]
@@ -527,12 +540,24 @@ paths:
                     type: string
                   role:
                     type: string
+                  revoked:
+                    type: boolean
+                    default: false
+                    description: When supplied, update only this location and revoke it when true.
       responses:
         "200":
           description: Staff location grants replaced; revoked access is no longer valid
         "403":
           $ref: "#/components/responses/Forbidden"
   /customers/me/preferences:
+    get:
+      tags: [Orders]
+      summary: Load saved dietary preferences for an account customer
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Saved informational dietary preferences
     put:
       tags: [Orders]
       summary: Save dietary preferences for an account customer
@@ -561,6 +586,15 @@ paths:
       responses:
         "200":
           description: Customer's historical orders, with current item availability excluded
+  /customers/me/rewards:
+    get:
+      tags: [Orders]
+      summary: Load account reward balance and currently available offers
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Server-authoritative reward balance and eligibility
   /orders/{orderId}/rewards:
     put:
       tags: [Orders]

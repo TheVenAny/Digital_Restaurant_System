@@ -1,15 +1,28 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import 'shared/data/data.dart';
 import 'customer/customer.dart';
 import 'customer/menu/meal_customization_dialog.dart';
+import 'manager/manager.dart';
+import 'shared/auth/auth.dart';
+import 'shared/data/data.dart';
+import 'staff/staff.dart';
 
 /// Root application shell for customer, staff, and manager experiences.
 class RestaurantApp extends StatelessWidget {
-  const RestaurantApp({required this.config, super.key});
+  const RestaurantApp({
+    required this.config,
+    this.workspaceAuthenticator = const JwtClaimWorkspaceAuthenticator(),
+    this.liveUpdatesEnabled = true,
+    super.key,
+  });
 
   final ApiConfig config;
+  final WorkspaceAuthenticator workspaceAuthenticator;
+  final bool liveUpdatesEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -20,7 +33,11 @@ class RestaurantApp extends StatelessWidget {
         colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF8A3B12)),
         useMaterial3: true,
       ),
-      home: PortalHomeScreen(apiConfig: config),
+      home: PortalHomeScreen(
+        apiConfig: config,
+        workspaceAuthenticator: workspaceAuthenticator,
+        liveUpdatesEnabled: liveUpdatesEnabled,
+      ),
       onGenerateRoute: (settings) => _generateRoute(settings),
     );
   }
@@ -28,7 +45,10 @@ class RestaurantApp extends StatelessWidget {
   Route<dynamic>? _generateRoute(RouteSettings settings) {
     // Handle private order access URLs like /track/order-id/token
     if (settings.name?.startsWith('/track/') == true) {
-      final parts = settings.name!.split('/').where((p) => p.isNotEmpty).toList();
+      final parts = settings.name!
+          .split('/')
+          .where((p) => p.isNotEmpty)
+          .toList();
       if (parts.length >= 3) {
         final orderId = parts[1];
         final token = parts[2];
@@ -37,6 +57,7 @@ class RestaurantApp extends StatelessWidget {
             apiConfig: config,
             orderId: orderId,
             trackingToken: token,
+            liveUpdatesEnabled: liveUpdatesEnabled,
           ),
         );
       }
@@ -46,9 +67,16 @@ class RestaurantApp extends StatelessWidget {
 }
 
 class PortalHomeScreen extends StatelessWidget {
-  const PortalHomeScreen({required this.apiConfig, super.key});
+  const PortalHomeScreen({
+    required this.apiConfig,
+    required this.workspaceAuthenticator,
+    required this.liveUpdatesEnabled,
+    super.key,
+  });
 
   final ApiConfig apiConfig;
+  final WorkspaceAuthenticator workspaceAuthenticator;
+  final bool liveUpdatesEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -122,7 +150,12 @@ class PortalHomeScreen extends StatelessWidget {
   void _openWorkspace(BuildContext context, String role) {
     Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => _WorkspaceScreen(role: role, apiConfig: apiConfig),
+        builder: (_) => _WorkspaceScreen(
+          role: role,
+          apiConfig: apiConfig,
+          workspaceAuthenticator: workspaceAuthenticator,
+          liveUpdatesEnabled: liveUpdatesEnabled,
+        ),
       ),
     );
   }
@@ -171,44 +204,89 @@ class _WorkspaceScreen extends StatelessWidget {
   const _WorkspaceScreen({
     required this.role,
     required this.apiConfig,
+    required this.workspaceAuthenticator,
+    required this.liveUpdatesEnabled,
   });
 
   final String role;
   final ApiConfig apiConfig;
+  final WorkspaceAuthenticator workspaceAuthenticator;
+  final bool liveUpdatesEnabled;
 
   @override
   Widget build(BuildContext context) {
     return switch (role) {
-      'Customer' => _CustomerWorkspace(apiConfig: apiConfig),
-      'Staff' => _StaffWorkspace(apiConfig: apiConfig),
-      'Manager' => _ManagerWorkspace(apiConfig: apiConfig),
+      'Customer' => _CustomerWorkspace(
+        apiConfig: apiConfig,
+        liveUpdatesEnabled: liveUpdatesEnabled,
+      ),
+      'Staff' => StaffWorkspaceEntry(
+        apiConfig: apiConfig,
+        authenticator: workspaceAuthenticator,
+        liveUpdatesEnabled: liveUpdatesEnabled,
+      ),
+      'Manager' => ManagerWorkspaceEntry(
+        apiConfig: apiConfig,
+        authenticator: workspaceAuthenticator,
+        liveUpdatesEnabled: liveUpdatesEnabled,
+      ),
       _ => _UnknownRoleScreen(role: role),
     };
   }
 }
 
 class _CustomerWorkspace extends StatefulWidget {
-  const _CustomerWorkspace({required this.apiConfig});
+  const _CustomerWorkspace({
+    required this.apiConfig,
+    required this.liveUpdatesEnabled,
+  });
 
   final ApiConfig apiConfig;
+  final bool liveUpdatesEnabled;
 
   @override
   State<_CustomerWorkspace> createState() => _CustomerWorkspaceState();
 }
 
 class _CustomerWorkspaceState extends State<_CustomerWorkspace> {
+  String? _customerAccessToken;
   late final RestClient _restClient;
+  RecoveringWebSocketClient? _websocketClient;
   late final CustomerApiClient _apiClient;
+  late final DiningApiClient _diningApiClient;
+  late final CustomerAccountApi _accountApi;
 
   @override
   void initState() {
     super.initState();
-    _restClient = RestClient(config: widget.apiConfig);
-    _apiClient = CustomerApiClient(restClient: _restClient);
+    _restClient = RestClient(
+      config: widget.apiConfig,
+      accessTokenProvider: () async => _customerAccessToken,
+    );
+    if (widget.liveUpdatesEnabled) {
+      _websocketClient = RecoveringWebSocketClient(
+        config: widget.apiConfig,
+        // The tracker performs an authenticated REST refresh as soon as the
+        // reconnect reaches `connected`, before presenting live state as current.
+        reloadFromRest: (_) async {},
+      );
+    }
+    _apiClient = CustomerApiClient(
+      restClient: _restClient,
+      websocketClient: _websocketClient,
+    );
+    _diningApiClient = DiningApiClient(
+      restClient: _restClient,
+      websocketClient: _websocketClient,
+    );
+    _accountApi = CustomerAccountApi(_restClient);
   }
 
   @override
   void dispose() {
+    if (_websocketClient case final websocket?) {
+      unawaited(websocket.dispose());
+    }
     _restClient.close();
     super.dispose();
   }
@@ -222,16 +300,59 @@ class _CustomerWorkspaceState extends State<_CustomerWorkspace> {
           icon: const Icon(Icons.arrow_back),
           onPressed: () => Navigator.of(context).pop(),
         ),
+        actions: [
+          IconButton(
+            key: const Key('customer-account'),
+            tooltip: _customerAccessToken == null
+                ? 'Optional account sign in'
+                : 'Customer account',
+            onPressed: _openAccount,
+            icon: Icon(
+              _customerAccessToken == null
+                  ? Icons.person_outline
+                  : Icons.account_circle,
+            ),
+          ),
+        ],
       ),
-      body: _CustomerContent(apiClient: _apiClient),
+      body: _CustomerContent(
+        apiClient: _apiClient,
+        diningApiClient: _diningApiClient,
+        accountApi: _accountApi,
+        accountSignedIn: _customerAccessToken != null,
+      ),
+    );
+  }
+
+  void _openAccount() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => CustomerAccountWorkspace(
+          accountApi: _accountApi,
+          customerApi: _apiClient,
+          signedIn: _customerAccessToken != null,
+          onSignIn: (token) async {
+            setState(() => _customerAccessToken = token);
+          },
+          onSignOut: () => setState(() => _customerAccessToken = null),
+        ),
+      ),
     );
   }
 }
 
 class _CustomerContent extends StatefulWidget {
-  const _CustomerContent({required this.apiClient});
+  const _CustomerContent({
+    required this.apiClient,
+    required this.diningApiClient,
+    required this.accountApi,
+    required this.accountSignedIn,
+  });
 
   final CustomerApiClient apiClient;
+  final DiningApiClient diningApiClient;
+  final CustomerAccountApi accountApi;
+  final bool accountSignedIn;
 
   @override
   State<_CustomerContent> createState() => _CustomerContentState();
@@ -277,9 +398,9 @@ class _CustomerContentState extends State<_CustomerContent> {
       });
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to load menu: $e')),
-        );
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Failed to load menu: $e')));
       }
     }
   }
@@ -310,9 +431,7 @@ class _CustomerContentState extends State<_CustomerContent> {
 
     final locations = _locations ?? [];
     if (locations.isEmpty) {
-      return const Center(
-        child: Text('No locations available'),
-      );
+      return const Center(child: Text('No locations available'));
     }
 
     return LocationSelectionScreen(
@@ -322,69 +441,20 @@ class _CustomerContentState extends State<_CustomerContent> {
         if (menus == null) {
           await _loadMenuForLocation(location.id);
         }
-        if (mounted) {
-          Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) => _CustomerOrderFlow(
-                apiClient: widget.apiClient,
-                location: location,
-                menu: _menusByLocation?[location.id] ?? const [],
-                onBackToLocations: () => Navigator.of(context).pop(),
-              ),
+        if (!context.mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(
+            builder: (_) => _CustomerOrderFlow(
+              apiClient: widget.apiClient,
+              diningApiClient: widget.diningApiClient,
+              accountApi: widget.accountSignedIn ? widget.accountApi : null,
+              location: location,
+              menu: _menusByLocation?[location.id] ?? const [],
+              onBackToLocations: () => Navigator.of(context).pop(),
             ),
-          );
-        }
+          ),
+        );
       },
-    );
-  }
-}
-
-class _StaffWorkspace extends StatelessWidget {
-  const _StaffWorkspace({required this.apiConfig});
-
-  final ApiConfig apiConfig;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Staff'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
-      body: const Center(
-        child: Text(
-          'Staff workspace is being loaded. '
-          'Please ensure you are signed in with appropriate staff credentials.',
-        ),
-      ),
-    );
-  }
-}
-
-class _ManagerWorkspace extends StatelessWidget {
-  const _ManagerWorkspace({required this.apiConfig});
-
-  final ApiConfig apiConfig;
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Manager'),
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.of(context).pop(),
-        ),
-      ),
-      body: const Center(
-        child: Text(
-          'Manager workspace is being loaded. '
-          'Please ensure you are signed in with appropriate manager credentials.',
-        ),
-      ),
     );
   }
 }
@@ -416,12 +486,16 @@ class _UnknownRoleScreen extends StatelessWidget {
 class _CustomerOrderFlow extends StatefulWidget {
   const _CustomerOrderFlow({
     required this.apiClient,
+    required this.diningApiClient,
+    required this.accountApi,
     required this.location,
     required this.menu,
     required this.onBackToLocations,
   });
 
   final CustomerApiClient apiClient;
+  final DiningApiClient diningApiClient;
+  final CustomerAccountApi? accountApi;
   final RestaurantLocation location;
   final List<CustomerMenuItem> menu;
   final VoidCallback onBackToLocations;
@@ -438,6 +512,9 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
 
   /// Order access after successful payment.
   PrivateOrderAccess? _orderAccess;
+
+  /// Provider-hosted checkout information returned for the submitted order.
+  HostedPaymentViewData? _hostedPayment;
 
   /// Error from order submission or payment processing.
   String? _submitError;
@@ -496,6 +573,10 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
   Future<void> _submitOrder({
     required String fulfillmentMethod,
     String? deliveryAddress,
+    double? deliveryLatitude,
+    double? deliveryLongitude,
+    DateTime? requestedFulfillmentAt,
+    required Set<String> notificationChannels,
   }) async {
     if (_cart.isEmpty) return;
 
@@ -506,7 +587,8 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
 
     try {
       final items = [for (final line in _cart) line.toJson()];
-      final idempotencyKey = 'checkout-${DateTime.now().microsecondsSinceEpoch}';
+      final idempotencyKey =
+          'checkout-${DateTime.now().microsecondsSinceEpoch}';
 
       final hostedPaymentData = await widget.apiClient.submitOrder(
         locationId: widget.location.id,
@@ -514,12 +596,16 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
         items: items,
         idempotencyKey: idempotencyKey,
         deliveryAddress: deliveryAddress,
+        deliveryLatitude: deliveryLatitude,
+        deliveryLongitude: deliveryLongitude,
+        requestedFulfillmentAt: requestedFulfillmentAt,
       );
 
       if (!mounted) return;
 
       // Establish tracking access using the private token issued with the order.
-      final trackingToken = hostedPaymentData.trackingAccessToken ??
+      final trackingToken =
+          hostedPaymentData.trackingAccessToken ??
           hostedPaymentData.redirectUri?.queryParameters['token'] ??
           '';
       final access = await widget.apiClient.requestPrivateOrderAccess(
@@ -539,8 +625,17 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
         return;
       }
 
+      if (notificationChannels.isNotEmpty) {
+        await widget.apiClient.updateOrderNotifications(
+          orderId: access.orderId,
+          trackingAccessToken: access.trackingAccessToken,
+          channels: notificationChannels,
+        );
+      }
+
       setState(() {
         _orderAccess = access;
+        _hostedPayment = hostedPaymentData;
         _isSubmitting = false;
         _stage = hostedPaymentData.state == HostedPaymentState.paid
             ? _OrderFlowStage.tracking
@@ -549,7 +644,7 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _submitError = e.toString();
+        _submitError = _customerFacingCheckoutError(e);
         _isSubmitting = false;
       });
     }
@@ -564,37 +659,77 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
   Widget build(BuildContext context) {
     return switch (_stage) {
       _OrderFlowStage.browsing => _MenuBrowsingStage(
-          location: widget.location,
-          menu: widget.menu,
-          cart: _cart,
-          onAddItem: _addToCart,
-          onCheckout: _proceedToCheckout,
-          onBack: widget.onBackToLocations,
-        ),
+        location: widget.location,
+        menu: widget.menu,
+        cart: _cart,
+        onAddItem: _addToCart,
+        onCheckout: _proceedToCheckout,
+        onDineIn: widget.location.type == RestaurantLocationType.restaurant
+            ? () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => DineInCustomerFlow(
+                    locationId: widget.location.id,
+                    locationName: widget.location.name,
+                    menu: widget.menu,
+                    apiClient: widget.diningApiClient,
+                  ),
+                ),
+              )
+            : null,
+        onBack: widget.onBackToLocations,
+      ),
       _OrderFlowStage.checkout => _CheckoutStage(
-          location: widget.location,
-          cart: _cart,
-          onBack: _backToBrowsing,
-          onRemove: (line) => setState(() {
-            _cart.remove(line);
-            if (_cart.isEmpty) _stage = _OrderFlowStage.browsing;
-          }),
-          onSubmitOrder: _submitOrder,
-          isSubmitting: _isSubmitting,
-          submitError: _submitError,
-        ),
+        location: widget.location,
+        cart: _cart,
+        onBack: _backToBrowsing,
+        onRemove: (line) => setState(() {
+          _cart.remove(line);
+          if (_cart.isEmpty) _stage = _OrderFlowStage.browsing;
+        }),
+        onSubmitOrder: _submitOrder,
+        isSubmitting: _isSubmitting,
+        submitError: _submitError,
+      ),
       _OrderFlowStage.paymentProcessing => _PaymentProcessingStage(
-          apiClient: widget.apiClient,
-          orderAccess: _orderAccess!,
-          onComplete: _transitionToTracking,
-        ),
+        apiClient: widget.apiClient,
+        accountApi: widget.accountApi,
+        orderAccess: _orderAccess!,
+        initialPayment: _hostedPayment!,
+        onComplete: _transitionToTracking,
+      ),
       _OrderFlowStage.tracking => _OrderTrackingStage(
-          apiClient: widget.apiClient,
-          orderAccess: _orderAccess!,
-          onComplete: widget.onBackToLocations,
-        ),
+        apiClient: widget.apiClient,
+        orderAccess: _orderAccess!,
+        onComplete: widget.onBackToLocations,
+      ),
     };
   }
+}
+
+String _customerFacingCheckoutError(Object error) {
+  if (error is! ApiHttpException) return error.toString();
+  final details = error.details;
+  if (details is Map) {
+    final detail = details['detail'];
+    if (detail is Map) {
+      final message = detail['message'];
+      final alternatives = detail['alternatives'];
+      final alternativeNames = alternatives is List
+          ? alternatives
+                .whereType<Map>()
+                .map((item) => item['locationName'])
+                .whereType<String>()
+                .toSet()
+                .toList()
+          : const <String>[];
+      if (message is String) {
+        return alternativeNames.isEmpty
+            ? message
+            : '$message Available alternative: ${alternativeNames.join(', ')}.';
+      }
+    }
+  }
+  return error.message;
 }
 
 enum _OrderFlowStage { browsing, checkout, paymentProcessing, tracking }
@@ -629,6 +764,7 @@ class _MenuBrowsingStage extends StatefulWidget {
     required this.cart,
     required this.onAddItem,
     required this.onCheckout,
+    this.onDineIn,
     required this.onBack,
   });
 
@@ -637,6 +773,7 @@ class _MenuBrowsingStage extends StatefulWidget {
   final List<_CartLine> cart;
   final ValueChanged<CustomerMenuItem> onAddItem;
   final VoidCallback onCheckout;
+  final VoidCallback? onDineIn;
   final VoidCallback onBack;
 
   @override
@@ -646,7 +783,10 @@ class _MenuBrowsingStage extends StatefulWidget {
 class _MenuBrowsingStageState extends State<_MenuBrowsingStage> {
   @override
   Widget build(BuildContext context) {
-    final cartTotal = widget.cart.fold(0, (total, line) => total + line.quantity);
+    final cartTotal = widget.cart.fold(
+      0,
+      (total, line) => total + line.quantity,
+    );
 
     return Scaffold(
       appBar: AppBar(
@@ -655,6 +795,15 @@ class _MenuBrowsingStageState extends State<_MenuBrowsingStage> {
           icon: const Icon(Icons.arrow_back),
           onPressed: widget.onBack,
         ),
+        actions: [
+          if (widget.onDineIn != null)
+            TextButton.icon(
+              onPressed: widget.onDineIn,
+              icon: const Icon(Icons.table_restaurant_outlined),
+              label: const Text('Dine in'),
+            ),
+          const SizedBox(width: 8),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
@@ -664,10 +813,7 @@ class _MenuBrowsingStageState extends State<_MenuBrowsingStage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  'Menu',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
+                Text('Menu', style: Theme.of(context).textTheme.headlineSmall),
                 const SizedBox(height: 16),
                 if (widget.menu.isEmpty)
                   const Text('No items available')
@@ -677,10 +823,10 @@ class _MenuBrowsingStageState extends State<_MenuBrowsingStage> {
                     physics: const NeverScrollableScrollPhysics(),
                     gridDelegate:
                         const SliverGridDelegateWithMaxCrossAxisExtent(
-                      maxCrossAxisExtent: 300,
-                      mainAxisSpacing: 16,
-                      crossAxisSpacing: 16,
-                    ),
+                          maxCrossAxisExtent: 420,
+                          mainAxisSpacing: 16,
+                          crossAxisSpacing: 16,
+                        ),
                     itemCount: widget.menu.length,
                     itemBuilder: (context, index) {
                       final item = widget.menu[index];
@@ -709,16 +855,13 @@ class _MenuBrowsingStageState extends State<_MenuBrowsingStage> {
                                   item.description!,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
-                                  style:
-                                      Theme.of(context).textTheme.bodySmall,
+                                  style: Theme.of(context).textTheme.bodySmall,
                                 ),
                               ],
                               const SizedBox(height: 8),
                               Text(
                                 item.price.formatted,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodyMedium
+                                style: Theme.of(context).textTheme.bodyMedium
                                     ?.copyWith(fontWeight: FontWeight.bold),
                               ),
                               const SizedBox(height: 8),
@@ -776,9 +919,15 @@ class _CheckoutStage extends StatefulWidget {
   final List<_CartLine> cart;
   final VoidCallback onBack;
   final ValueChanged<_CartLine> onRemove;
-  final Function(
-      {required String fulfillmentMethod, String? deliveryAddress})
-      onSubmitOrder;
+  final Future<void> Function({
+    required String fulfillmentMethod,
+    String? deliveryAddress,
+    double? deliveryLatitude,
+    double? deliveryLongitude,
+    DateTime? requestedFulfillmentAt,
+    required Set<String> notificationChannels,
+  })
+  onSubmitOrder;
   final bool isSubmitting;
   final String? submitError;
 
@@ -789,25 +938,92 @@ class _CheckoutStage extends StatefulWidget {
 class _CheckoutStageState extends State<_CheckoutStage> {
   String _fulfillmentMethod = 'pickup';
   final _deliveryAddressController = TextEditingController();
+  final _deliveryLatitudeController = TextEditingController();
+  final _deliveryLongitudeController = TextEditingController();
+  late final List<DateTime> _scheduleSlots;
+  DateTime? _requestedFulfillmentAt;
+  bool _scheduleEnabled = false;
+  final Set<String> _notificationChannels = {};
+  String? _validationMessage;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    final firstSlot = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      now.hour,
+      ((now.minute ~/ 15) + 2) * 15,
+    );
+    _scheduleSlots = List.generate(
+      16,
+      (index) => firstSlot.add(Duration(minutes: index * 15)),
+    );
+  }
 
   @override
   void dispose() {
     _deliveryAddressController.dispose();
+    _deliveryLatitudeController.dispose();
+    _deliveryLongitudeController.dispose();
     super.dispose();
   }
 
   void _submitOrder() {
+    double? latitude;
+    double? longitude;
+    if (_fulfillmentMethod == 'delivery') {
+      final address = _deliveryAddressController.text.trim();
+      latitude = double.tryParse(_deliveryLatitudeController.text.trim());
+      longitude = double.tryParse(_deliveryLongitudeController.text.trim());
+      if (address.isEmpty || latitude == null || longitude == null) {
+        setState(() {
+          _validationMessage =
+              'Enter the delivery address, latitude, and longitude so the '
+              'delivery area can be checked.';
+        });
+        return;
+      }
+      if (latitude < -90 ||
+          latitude > 90 ||
+          longitude < -180 ||
+          longitude > 180) {
+        setState(
+          () => _validationMessage = 'Enter valid delivery coordinates.',
+        );
+        return;
+      }
+    }
+    setState(() => _validationMessage = null);
     widget.onSubmitOrder(
       fulfillmentMethod: _fulfillmentMethod,
       deliveryAddress: _fulfillmentMethod == 'delivery'
-          ? _deliveryAddressController.text
+          ? _deliveryAddressController.text.trim()
           : null,
+      deliveryLatitude: latitude,
+      deliveryLongitude: longitude,
+      requestedFulfillmentAt: _requestedFulfillmentAt,
+      notificationChannels: Set.unmodifiable(_notificationChannels),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final cartTotal = widget.cart.fold(0, (total, line) => total + line.quantity);
+    final cartTotal = widget.cart.fold(
+      0,
+      (total, line) => total + line.quantity,
+    );
+    final subtotalMinor = widget.cart.fold(
+      0,
+      (total, line) => total + line.total.amountMinor,
+    );
+    final currency = widget.cart.first.item.price.currency;
+    final subtotal = MenuMoney(
+      amountMinor: subtotalMinor,
+      currency: currency,
+    ).formatted;
 
     return Scaffold(
       appBar: AppBar(
@@ -841,11 +1057,15 @@ class _CheckoutStageState extends State<_CheckoutStage> {
                         for (final line in widget.cart)
                           ListTile(
                             title: Text('${line.quantity}× ${line.item.name}'),
-                            subtitle: Text([
-                              if (line.choices.isNotEmpty)
-                                line.choices.map((choice) => choice.name).join(', '),
-                              line.total.formatted,
-                            ].join('\n')),
+                            subtitle: Text(
+                              [
+                                if (line.choices.isNotEmpty)
+                                  line.choices
+                                      .map((choice) => choice.name)
+                                      .join(', '),
+                                line.total.formatted,
+                              ].join('\n'),
+                            ),
                             trailing: IconButton(
                               tooltip: 'Remove ${line.item.name}',
                               onPressed: widget.isSubmitting
@@ -855,9 +1075,17 @@ class _CheckoutStageState extends State<_CheckoutStage> {
                             ),
                           ),
                         const Divider(),
-                        Text(
-                          'Total: $cartTotal items',
-                          style: Theme.of(context).textTheme.titleMedium,
+                        Text('$cartTotal items'),
+                        const SizedBox(height: 8),
+                        _TotalRow(label: 'Subtotal', value: subtotal),
+                        const _TotalRow(label: 'Discounts', value: r'$0.00'),
+                        const _TotalRow(label: 'Tax', value: r'$0.00'),
+                        const _TotalRow(label: 'Fees', value: r'$0.00'),
+                        const Divider(),
+                        _TotalRow(
+                          label: 'Amount due before payment',
+                          value: subtotal,
+                          emphasized: true,
                         ),
                       ],
                     ),
@@ -885,7 +1113,8 @@ class _CheckoutStageState extends State<_CheckoutStage> {
                       ? null
                       : (Set<String> newSelection) {
                           setState(
-                              () => _fulfillmentMethod = newSelection.first);
+                            () => _fulfillmentMethod = newSelection.first,
+                          );
                         },
                 ),
                 if (_fulfillmentMethod == 'delivery') ...[
@@ -899,6 +1128,129 @@ class _CheckoutStageState extends State<_CheckoutStage> {
                       border: OutlineInputBorder(),
                     ),
                     maxLines: 2,
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          key: const Key('delivery-latitude'),
+                          controller: _deliveryLatitudeController,
+                          enabled: !widget.isSubmitting,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                            signed: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Latitude',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          key: const Key('delivery-longitude'),
+                          controller: _deliveryLongitudeController,
+                          enabled: !widget.isSubmitting,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                            signed: true,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Longitude',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Coordinates are used only to confirm that this address '
+                    'is inside the location’s delivery area.',
+                  ),
+                ],
+                const SizedBox(height: 20),
+                Text(
+                  'Fulfillment time',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                SwitchListTile(
+                  value: _scheduleEnabled,
+                  onChanged: widget.isSubmitting
+                      ? null
+                      : (enabled) => setState(() {
+                          _scheduleEnabled = enabled;
+                          _requestedFulfillmentAt = enabled
+                              ? _scheduleSlots.first
+                              : null;
+                        }),
+                  title: Text(
+                    _scheduleEnabled
+                        ? 'Scheduled fulfillment'
+                        : 'As soon as possible',
+                  ),
+                ),
+                if (_scheduleEnabled)
+                  DropdownButtonFormField<DateTime>(
+                    key: const Key('scheduled-time'),
+                    initialValue: _requestedFulfillmentAt,
+                    decoration: const InputDecoration(
+                      labelText: 'Requested scheduled time',
+                      border: OutlineInputBorder(),
+                      helperText:
+                          'The server confirms location hours and capacity.',
+                    ),
+                    items: [
+                      for (final slot in _scheduleSlots)
+                        DropdownMenuItem(
+                          value: slot,
+                          child: Text(_formatScheduleSlot(slot)),
+                        ),
+                    ],
+                    onChanged: widget.isSubmitting
+                        ? null
+                        : (value) =>
+                              setState(() => _requestedFulfillmentAt = value),
+                  ),
+                const SizedBox(height: 20),
+                Text(
+                  'Optional order updates',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const Text('The private web tracker is always available.'),
+                CheckboxListTile(
+                  value: _notificationChannels.contains('email'),
+                  onChanged: widget.isSubmitting
+                      ? null
+                      : (selected) => setState(() {
+                          selected == true
+                              ? _notificationChannels.add('email')
+                              : _notificationChannels.remove('email');
+                        }),
+                  title: const Text('Email updates'),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                CheckboxListTile(
+                  value: _notificationChannels.contains('text'),
+                  onChanged: widget.isSubmitting
+                      ? null
+                      : (selected) => setState(() {
+                          selected == true
+                              ? _notificationChannels.add('text')
+                              : _notificationChannels.remove('text');
+                        }),
+                  title: const Text('Text updates'),
+                  controlAffinity: ListTileControlAffinity.leading,
+                ),
+                if (_validationMessage != null) ...[
+                  const SizedBox(height: 12),
+                  Text(
+                    _validationMessage!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
                 ],
                 if (widget.submitError != null) ...[
@@ -933,19 +1285,55 @@ class _CheckoutStageState extends State<_CheckoutStage> {
       ),
     );
   }
+
+  String _formatScheduleSlot(DateTime value) {
+    final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+    final minute = value.minute.toString().padLeft(2, '0');
+    final period = value.hour < 12 ? 'AM' : 'PM';
+    return '${value.month}/${value.day} at $hour:$minute $period';
+  }
 }
 
-/// Payment processing stage: simulates the hosted payment and completes it
-/// through the backend's simulated gateway before moving to order tracking.
+class _TotalRow extends StatelessWidget {
+  const _TotalRow({
+    required this.label,
+    required this.value,
+    this.emphasized = false,
+  });
+
+  final String label;
+  final String value;
+  final bool emphasized;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = emphasized ? Theme.of(context).textTheme.titleMedium : null;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: style)),
+          Text(value, style: style),
+        ],
+      ),
+    );
+  }
+}
+
+/// Provider-hosted payment handoff and server-authoritative outcome recovery.
 class _PaymentProcessingStage extends StatefulWidget {
   const _PaymentProcessingStage({
     required this.apiClient,
+    required this.accountApi,
     required this.orderAccess,
+    required this.initialPayment,
     required this.onComplete,
   });
 
   final CustomerApiClient apiClient;
+  final CustomerAccountApi? accountApi;
   final PrivateOrderAccess orderAccess;
+  final HostedPaymentViewData initialPayment;
   final VoidCallback onComplete;
 
   @override
@@ -954,115 +1342,151 @@ class _PaymentProcessingStage extends StatefulWidget {
 }
 
 class _PaymentProcessingStageState extends State<_PaymentProcessingStage> {
-  bool _isProcessing = true;
-  bool _isPaid = false;
-  String? _error;
+  late HostedPaymentViewData _payment;
+  RewardAdjustedOrderSummary? _rewardSummary;
+  bool _isChecking = false;
+  bool _isApplyingReward = false;
 
   @override
   void initState() {
     super.initState();
-    _processPayment();
+    _payment = widget.initialPayment;
   }
 
-  Future<void> _processPayment() async {
-    setState(() {
-      _isProcessing = true;
-      _isPaid = false;
-      _error = null;
-    });
+  Future<void> _openHostedCheckout(Uri uri) async {
+    if (!uri.hasScheme ||
+        !uri.hasAuthority ||
+        (uri.scheme != 'https' && uri.scheme != 'http')) {
+      _showMessage('The payment provider returned an invalid checkout link.');
+      return;
+    }
 
     try {
-      // Simulate the hosted payment provider taking a moment to process.
-      await Future<void>.delayed(const Duration(seconds: 2));
+      final opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
       if (!mounted) return;
+      if (!opened) {
+        _showMessage('Could not open secure checkout. Please try again.');
+        return;
+      }
+      _showMessage(
+        'Complete payment with the provider, return here, then check the order status.',
+      );
+    } catch (e) {
+      if (mounted) _showMessage('Could not open secure checkout: $e');
+    }
+  }
 
-      final order = await widget.apiClient.completeSimulatedPayment(
+  Future<void> _checkPaymentOutcome() async {
+    setState(() => _isChecking = true);
+    try {
+      final payment = await widget.apiClient.fetchPaymentOutcome(
         orderId: widget.orderAccess.orderId,
         trackingAccessToken: widget.orderAccess.trackingAccessToken,
       );
       if (!mounted) return;
-
-      if (order.paymentStatus == CustomerPaymentStatus.paid) {
-        setState(() {
-          _isProcessing = false;
-          _isPaid = true;
-        });
-        // Briefly show the confirmation before moving to tracking.
-        await Future<void>.delayed(const Duration(milliseconds: 1200));
-        if (!mounted) return;
-        widget.onComplete();
-      } else {
-        setState(() {
-          _isProcessing = false;
-          _error = 'Payment was not completed. Please try again.';
-        });
+      setState(() {
+        _payment = HostedPaymentViewData(
+          orderId: payment.orderId,
+          state: payment.state,
+          redirectUri: payment.redirectUri ?? _payment.redirectUri,
+          detail: payment.detail,
+          trackingAccessToken: widget.orderAccess.trackingAccessToken,
+        );
+        _isChecking = false;
+      });
+      if (payment.state != HostedPaymentState.paid) {
+        _showMessage(
+          'Payment is not confirmed yet. No duplicate charge was started.',
+        );
       }
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _isProcessing = false;
-        _error = e.toString();
-      });
+      setState(() => _isChecking = false);
+      _showMessage(
+        'The payment result could not be confirmed. Check again before retrying: $e',
+      );
+    }
+  }
+
+  void _showMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _applyReward() async {
+    final api = widget.accountApi;
+    if (api == null || _isApplyingReward) return;
+    setState(() => _isApplyingReward = true);
+    try {
+      final rewards = await api.loadRewards();
+      if (!mounted) return;
+      final eligible = rewards.offers.where((offer) => offer.eligible).toList();
+      if (eligible.isEmpty) {
+        _showMessage('No eligible rewards are available for this order.');
+        return;
+      }
+      final selected = await showDialog<RewardOffer>(
+        context: context,
+        builder: (context) => SimpleDialog(
+          title: const Text('Apply a reward'),
+          children: [
+            for (final offer in eligible)
+              SimpleDialogOption(
+                key: Key('checkout-reward-${offer.id}'),
+                onPressed: () => Navigator.pop(context, offer),
+                child: ListTile(
+                  title: Text(offer.name),
+                  subtitle: Text(offer.description),
+                ),
+              ),
+          ],
+        ),
+      );
+      if (selected == null) return;
+      final summary = await api.applyReward(
+        orderId: widget.orderAccess.orderId,
+        rewardId: selected.id,
+      );
+      if (!mounted) return;
+      setState(() => _rewardSummary = summary);
+      _showMessage('Reward applied. The server-confirmed total is updated.');
+    } on Object catch (error) {
+      if (mounted) _showMessage('Reward could not be applied: $error');
+    } finally {
+      if (mounted) setState(() => _isApplyingReward = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Processing Payment'),
-        automaticallyImplyLeading: false,
-      ),
-      body: Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              if (_isProcessing) ...[
-                const CircularProgressIndicator(),
-                const SizedBox(height: 20),
-                Text('Order: ${widget.orderAccess.orderId}'),
-                const SizedBox(height: 12),
-                const Text('Processing your payment...'),
-                const SizedBox(height: 8),
-                Text(
-                  'Please wait while we confirm your payment.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ] else if (_isPaid) ...[
-                const Icon(Icons.check_circle, color: Colors.green, size: 64),
-                const SizedBox(height: 20),
-                Text('Order: ${widget.orderAccess.orderId}'),
-                const SizedBox(height: 12),
-                const Text('Payment approved!'),
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: widget.onComplete,
-                  child: const Text('Track Your Order'),
-                ),
-              ] else ...[
-                const Icon(Icons.error_outline, color: Colors.red, size: 64),
-                const SizedBox(height: 20),
-                Text('Order: ${widget.orderAccess.orderId}'),
-                const SizedBox(height: 12),
-                const Text('Payment failed'),
-                const SizedBox(height: 8),
-                Text(
-                  _error ?? 'Something went wrong.',
-                  textAlign: TextAlign.center,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 20),
-                FilledButton(
-                  onPressed: _processPayment,
-                  child: const Text('Retry Payment'),
-                ),
-              ],
-            ],
-          ),
+    return Stack(
+      children: [
+        PaymentOutcomeScreen(
+          payment: _payment,
+          rewardSummary: _rewardSummary,
+          onApplyReward:
+              widget.accountApi != null &&
+                  _payment.state == HostedPaymentState.requiresAction
+              ? _applyReward
+              : null,
+          onOpenHostedCheckout: _openHostedCheckout,
+          onCheckOrderStatus: _isChecking ? null : _checkPaymentOutcome,
+          onRetryPayment: _payment.redirectUri == null
+              ? null
+              : () => _openHostedCheckout(_payment.redirectUri!),
+          onTrackOrder: _payment.state == HostedPaymentState.paid
+              ? widget.onComplete
+              : null,
         ),
-      ),
+        if (_isChecking || _isApplyingReward)
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Color(0x55000000),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1089,11 +1513,88 @@ class _OrderTrackingStageState extends State<_OrderTrackingStage> {
   String? _refreshError;
   bool _isLoading = true;
   bool _isRefreshing = false;
+  LiveConnectionState _liveConnectionState = LiveConnectionState.disconnected;
+  StreamSubscription<ApiEvent>? _liveEventSubscription;
+  StreamSubscription<LiveConnectionState>? _liveStateSubscription;
+  StreamSubscription<Object>? _liveErrorSubscription;
+  bool _hasConnected = false;
+  bool _liveRefreshInProgress = false;
+  bool _liveRefreshQueued = false;
 
   @override
   void initState() {
     super.initState();
     _loadOrder();
+    _startLiveTracking();
+  }
+
+  void _startLiveTracking() {
+    _liveEventSubscription = widget.apiClient
+        .watchOrder(
+          widget.orderAccess.orderId,
+          trackingAccessToken: widget.orderAccess.trackingAccessToken,
+        )
+        .listen((_) => _queueLiveRefresh());
+    _liveStateSubscription = widget.apiClient.liveConnectionStates.listen((
+      state,
+    ) {
+      if (!mounted) return;
+      setState(() => _liveConnectionState = state);
+      if (state == LiveConnectionState.connected) {
+        if (_hasConnected) _queueLiveRefresh();
+        _hasConnected = true;
+      }
+    });
+    _liveErrorSubscription = widget.apiClient.liveErrors.listen((error) {
+      if (!mounted) return;
+      setState(() {
+        _refreshError = error is SubscriptionRejectedException
+            ? 'Live order updates are not authorized. Refresh manually.'
+            : 'Live updates disconnected. The app will reconnect automatically.';
+      });
+    });
+  }
+
+  void _queueLiveRefresh() {
+    if (_liveRefreshInProgress) {
+      _liveRefreshQueued = true;
+      return;
+    }
+    unawaited(_refreshFromLive());
+  }
+
+  Future<void> _refreshFromLive() async {
+    _liveRefreshInProgress = true;
+    do {
+      _liveRefreshQueued = false;
+      try {
+        final order = await widget.apiClient.fetchOrder(
+          orderId: widget.orderAccess.orderId,
+          trackingAccessToken: widget.orderAccess.trackingAccessToken,
+        );
+        if (!mounted) return;
+        setState(() {
+          _order = order;
+          _refreshError = null;
+        });
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _refreshError =
+              'Could not recover the latest order after a live update: $error';
+        });
+      }
+    } while (_liveRefreshQueued && mounted);
+    _liveRefreshInProgress = false;
+  }
+
+  @override
+  void dispose() {
+    widget.apiClient.stopWatchingOrder(widget.orderAccess.orderId);
+    unawaited(_liveEventSubscription?.cancel());
+    unawaited(_liveStateSubscription?.cancel());
+    unawaited(_liveErrorSubscription?.cancel());
+    super.dispose();
   }
 
   Future<void> _loadOrder() async {
@@ -1160,6 +1661,7 @@ class _OrderTrackingStageState extends State<_OrderTrackingStage> {
         onRefresh: _refreshOrder,
         isRefreshing: _isRefreshing,
         refreshError: _refreshError,
+        liveConnectionState: _liveConnectionState,
         onExit: widget.onComplete,
       );
     }
@@ -1181,21 +1683,21 @@ class _OrderTrackingStageState extends State<_OrderTrackingStage> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _error != null
-                      ? Center(
-                          child: Column(
-                            children: [
-                              const Icon(Icons.error_outline, size: 48),
-                              const SizedBox(height: 16),
-                              Text('Error: $_error'),
-                              const SizedBox(height: 16),
-                              FilledButton(
-                                onPressed: _loadOrder,
-                                child: const Text('Retry'),
-                              ),
-                            ],
+                  ? Center(
+                      child: Column(
+                        children: [
+                          const Icon(Icons.error_outline, size: 48),
+                          const SizedBox(height: 16),
+                          Text('Error: $_error'),
+                          const SizedBox(height: 16),
+                          FilledButton(
+                            onPressed: _loadOrder,
+                            child: const Text('Retry'),
                           ),
-                        )
-                      : const Center(child: Text('No order data')),
+                        ],
+                      ),
+                    )
+                  : const Center(child: Text('No order data')),
             ),
           ),
         ),
@@ -1210,30 +1712,46 @@ class _PrivateOrderTrackingRoute extends StatefulWidget {
     required this.apiConfig,
     required this.orderId,
     required this.trackingToken,
+    required this.liveUpdatesEnabled,
   });
 
   final ApiConfig apiConfig;
   final String orderId;
   final String trackingToken;
+  final bool liveUpdatesEnabled;
 
   @override
   State<_PrivateOrderTrackingRoute> createState() =>
       _PrivateOrderTrackingRouteState();
 }
 
-class _PrivateOrderTrackingRouteState extends State<_PrivateOrderTrackingRoute> {
+class _PrivateOrderTrackingRouteState
+    extends State<_PrivateOrderTrackingRoute> {
   late RestClient _restClient;
+  RecoveringWebSocketClient? _websocketClient;
   late CustomerApiClient _apiClient;
 
   @override
   void initState() {
     super.initState();
     _restClient = RestClient(config: widget.apiConfig);
-    _apiClient = CustomerApiClient(restClient: _restClient);
+    if (widget.liveUpdatesEnabled) {
+      _websocketClient = RecoveringWebSocketClient(
+        config: widget.apiConfig,
+        reloadFromRest: (_) async {},
+      );
+    }
+    _apiClient = CustomerApiClient(
+      restClient: _restClient,
+      websocketClient: _websocketClient,
+    );
   }
 
   @override
   void dispose() {
+    if (_websocketClient case final websocket?) {
+      unawaited(websocket.dispose());
+    }
     _restClient.close();
     super.dispose();
   }

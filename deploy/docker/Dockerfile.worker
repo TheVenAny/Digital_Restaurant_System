@@ -9,7 +9,10 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 COPY backend ./backend
 RUN python -m pip install --upgrade pip && \
-    python -m pip install --no-cache-dir --editable ./backend
+    python -m pip install --no-cache-dir --editable ./backend && \
+    addgroup --system restaurant && \
+    adduser --system --ingroup restaurant --home /nonexistent restaurant
 
 WORKDIR /app/backend
+USER restaurant
 CMD ["sh", "-c", "exec python -m app.worker --app-env ${APP_ENV} --log-level ${LOG_LEVEL}"]

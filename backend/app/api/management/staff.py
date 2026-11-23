@@ -28,10 +28,15 @@ class ApiModel(BaseModel):
 class StaffLocationAssignment(ApiModel):
     location_id: str = Field(alias="locationId")
     role: str
+    revoked: bool = False
 
     @property
     def location_id_value(self) -> str:
         return self.location_id.strip()
+
+    @property
+    def is_explicit_action(self) -> bool:
+        return "revoked" in self.model_fields_set
 
 
 class StaffLocationAssignmentResponse(ApiModel):
@@ -112,6 +117,8 @@ async def update_staff_locations(
 
     seen_locations: set[str] = set()
     requested_locations: dict[str, str] = {}
+    requested_revocations: set[str] = set()
+    explicit_actions = any(assignment.is_explicit_action for assignment in assignments)
     for assignment in assignments:
         location_id = assignment.location_id_value
         role_name = assignment.role.strip()
@@ -136,7 +143,10 @@ async def update_staff_locations(
                 detail="Only an authorized manager can update staff locations for this location.",
             )
         seen_locations.add(location_id)
-        requested_locations[location_id] = role_name
+        if assignment.revoked:
+            requested_revocations.add(location_id)
+        else:
+            requested_locations[location_id] = role_name
 
     active_grants = db.scalars(
         select(StaffLocation)
@@ -145,7 +155,10 @@ async def update_staff_locations(
     ).all()
     revoked_locations = set()
     for active in active_grants:
-        if active.location_id not in requested_locations:
+        should_revoke = active.location_id in requested_revocations or (
+            not explicit_actions and active.location_id not in requested_locations
+        )
+        if should_revoke:
             revoke_location_access(
                 db,
                 staff_account=target_staff,
@@ -154,7 +167,7 @@ async def update_staff_locations(
             )
             revoked_locations.add(active.location_id)
 
-    affected_locations = set(requested_locations)
+    affected_locations = set(requested_locations) | requested_revocations
     for location_id, role_name in requested_locations.items():
         role = _coerce_role(db, role_name)
         grant_location_access(

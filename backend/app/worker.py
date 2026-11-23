@@ -57,13 +57,20 @@ def _configure_logger(level_name: str) -> logging.Logger:
     return logger
 
 
-async def run_worker(*, app_env: str, database_url: str, redis_url: str, interval_seconds: int, logger: logging.Logger) -> None:
+async def run_worker(
+    *,
+    app_env: str,
+    database_url: str,
+    redis_url: str,
+    interval_seconds: int,
+    logger: logging.Logger,
+) -> None:
     logger.info(
         "worker starting",
         extra={
             "app_env": app_env,
-            "database_url": database_url,
-            "redis_url": redis_url,
+            "database_configured": bool(database_url),
+            "redis_configured": bool(redis_url),
             "interval_seconds": interval_seconds,
         },
     )
@@ -80,7 +87,10 @@ async def run_worker(*, app_env: str, database_url: str, redis_url: str, interva
             continue
 
     while not stop.is_set():
-        await asyncio.wait_for(stop.wait(), timeout=max(interval_seconds, 1))
+        try:
+            await asyncio.wait_for(stop.wait(), timeout=max(interval_seconds, 1))
+        except TimeoutError:
+            continue
 
     logger.info("worker shutting down")
 

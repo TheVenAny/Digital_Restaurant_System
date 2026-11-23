@@ -14,6 +14,7 @@ from app.db.base import Base
 from app.db.session import get_db
 from app.domain.common import utcnow
 from app.domain.locations import Location
+from app.domain.inventory import Ingredient, InventoryBalance
 from app.domain.menu import MenuItem, MenuItemLocation
 from app.domain.staff import Role, StaffAccount, StaffLocation
 from app.main import create_app
@@ -166,6 +167,151 @@ def test_manager_can_update_location_operations(manager_api) -> None:
         assert location.service_modes == ["pickup", "delivery"]
         assert location.capacity_per_slot == 30
         assert location.hours == {"tuesday": [{"open": "10:00", "close": "19:00"}]}
+
+
+def test_manager_inventory_is_location_scoped_and_returns_client_fields(manager_api) -> None:
+    client, test_sessions = manager_api
+    with test_sessions() as db:
+        role = Role(name="inventory-manager", permissions=["inventory.manage"])
+        manager = StaffAccount(id="manager-1", login_identifier="manager-1")
+        first = Location(
+            id="restaurant-a",
+            name="Restaurant A",
+            type="restaurant",
+            service_availability="open",
+            service_modes=["pickup"],
+        )
+        second = Location(
+            id="restaurant-b",
+            name="Restaurant B",
+            type="restaurant",
+            service_availability="open",
+            service_modes=["pickup"],
+        )
+        tomato = Ingredient(
+            id="tomato",
+            name="Tomatoes",
+            unit_of_measure="lb",
+            active=True,
+            created_at="2026-11-21T12:00:00Z",
+            updated_at="2026-11-21T12:00:00Z",
+        )
+        db.add_all([role, manager, first, second, tomato])
+        db.flush()
+        db.add_all(
+            [
+                StaffLocation(
+                    staff_account_id=manager.id,
+                    location_id=first.id,
+                    role_id=role.id,
+                    grantor_id=manager.id,
+                ),
+                InventoryBalance(
+                    ingredient_id=tomato.id,
+                    location_id=first.id,
+                    quantity=4,
+                    low_stock_threshold=5,
+                    updated_at="2026-11-21T12:00:00Z",
+                ),
+                InventoryBalance(
+                    ingredient_id=tomato.id,
+                    location_id=second.id,
+                    quantity=40,
+                    low_stock_threshold=5,
+                    updated_at="2026-11-21T12:00:00Z",
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.get("/api/v1/manager/locations/restaurant-a/inventory")
+    assert response.status_code == 200
+    assert response.json() == [
+        {
+            "ingredientId": "tomato",
+            "ingredientName": "Tomatoes",
+            "locationId": "restaurant-a",
+            "locationName": "Restaurant A",
+            "quantity": 4,
+            "unit": "lb",
+            "lowStockThreshold": 5,
+            "updatedAt": "2026-11-21T12:00:00Z",
+            "belowThreshold": True,
+        }
+    ]
+
+    updated = client.patch(
+        "/api/v1/manager/locations/restaurant-a/inventory/tomato",
+        json={"quantityDelta": 3, "reason": "receipt"},
+    )
+    assert updated.status_code == 200
+    assert updated.json()["quantity"] == 7
+    with test_sessions() as db:
+        other = db.get(InventoryBalance, ("tomato", "restaurant-b"))
+        assert other is not None
+        assert other.quantity == 40
+
+
+def test_manager_explicit_revocation_preserves_other_location_grants(manager_api) -> None:
+    client, test_sessions = manager_api
+    with test_sessions() as db:
+        manager_role = Role(name="staff-manager", permissions=["staff.manage"])
+        staff_role = Role(name="staff")
+        manager = StaffAccount(id="manager-1", login_identifier="manager-1")
+        target = StaffAccount(id="staff-1", login_identifier="staff-1")
+        first = Location(
+            id="restaurant-a",
+            name="Restaurant A",
+            type="restaurant",
+            service_availability="open",
+            service_modes=["pickup"],
+        )
+        second = Location(
+            id="restaurant-b",
+            name="Restaurant B",
+            type="restaurant",
+            service_availability="open",
+            service_modes=["pickup"],
+        )
+        db.add_all([manager_role, staff_role, manager, target, first, second])
+        db.flush()
+        db.add_all(
+            [
+                StaffLocation(
+                    staff_account_id=manager.id,
+                    location_id=first.id,
+                    role_id=manager_role.id,
+                    grantor_id=manager.id,
+                ),
+                StaffLocation(
+                    staff_account_id=target.id,
+                    location_id=first.id,
+                    role_id=staff_role.id,
+                    grantor_id=manager.id,
+                ),
+                StaffLocation(
+                    staff_account_id=target.id,
+                    location_id=second.id,
+                    role_id=staff_role.id,
+                    grantor_id=manager.id,
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.put(
+        "/api/v1/manager/staff/staff-1/locations",
+        json=[{"locationId": "restaurant-a", "role": "staff", "revoked": True}],
+    )
+
+    assert response.status_code == 200
+    with test_sessions() as db:
+        grants = db.scalars(
+            select(StaffLocation).where(StaffLocation.staff_account_id == "staff-1")
+        ).all()
+        by_location = {grant.location_id: grant for grant in grants}
+        assert by_location["restaurant-a"].revoked_at is not None
+        assert by_location["restaurant-b"].revoked_at is None
 
 
 def test_manager_can_update_truck_position_and_stale_status(manager_api) -> None:

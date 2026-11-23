@@ -409,16 +409,40 @@ async def apply_order_reward(
     if not result.success:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=result.error_reason or "Reward is not eligible or the order is no longer editable",
+            detail=result.error_reason
+            or "Reward is not eligible or the order is no longer editable",
         )
 
     order.discount_minor = result.discount_minor
-    order.total_minor = max(0, order.subtotal_minor - result.discount_minor + order.tax_minor + order.fees_minor)
+    order.total_minor = max(
+        0,
+        order.subtotal_minor
+        - result.discount_minor
+        + order.tax_minor
+        + order.fees_minor,
+    )
+    if order.payments:
+        order.payments[-1].amount_minor = order.total_minor
     db.add(order)
     db.commit()
     db.refresh(order)
 
-    return _serialize_order(order)
+    return {
+        "id": order.id,
+        "subtotal": {
+            "amountMinor": order.subtotal_minor,
+            "currency": order.currency,
+        },
+        "rewardDiscount": {
+            "amountMinor": order.discount_minor,
+            "currency": order.currency,
+        },
+        "total": {
+            "amountMinor": order.total_minor,
+            "currency": order.currency,
+        },
+        "appliedRewardId": reward_id,
+    }
 
 
 @router.put(

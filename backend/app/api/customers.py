@@ -1,163 +1,225 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.orm import Session
 
 from app.auth.jwt import AuthIdentity, get_current_identity
 from app.db.session import get_db
 from app.domain.customers import (
+    CustomerPreference,
     get_customer,
     get_customer_preferences,
     save_customer_preferences,
 )
+from app.domain.locations import Location
 from app.domain.orders.models import Order
+from app.domain.rewards import (
+    Reward,
+    can_customer_use_reward,
+    get_reward_account_by_customer,
+)
+from app.services.rewards import get_or_create_account_balance
 
 router = APIRouter(prefix="/customers", tags=["Customers"])
 
 
-class PreferencesRequest(BaseModel):
-    """Request body for saving dietary preferences."""
-
-    dietary_preferences: list[str] = []
+class ApiModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
 
 
-class PreferencesResponse(BaseModel):
-    """Response body for preferences."""
-
-    dietary_preferences: dict[str, str]
+class PreferencesRequest(ApiModel):
+    dietary_preferences: list[str] = Field(default_factory=list, alias="dietaryPreferences")
 
 
-class OrderHistoryItem(BaseModel):
-    """Represents a single order in customer history."""
+class PreferencesResponse(ApiModel):
+    dietary_preferences: list[str] = Field(alias="dietaryPreferences")
+    updated_at: datetime | None = Field(default=None, alias="updatedAt")
 
-    id: str
-    location_id: str
-    fulfillment_method: str
-    status: str
-    total_minor: int
+
+class MoneyResponse(ApiModel):
+    amount_minor: int = Field(alias="amountMinor", ge=0)
     currency: str
-    created_at: str
-    requested_fulfillment_at: str | None = None
-    confirmed_fulfillment_at: str | None = None
 
 
-class OrderHistoryResponse(BaseModel):
-    """Response body for order history."""
+class OrderItemResponse(ApiModel):
+    name: str
 
-    orders: list[OrderHistoryItem]
+
+class OrderHistoryItem(ApiModel):
+    id: str
+    location_name: str = Field(alias="locationName")
+    placed_at: datetime = Field(alias="placedAt")
+    status: str
+    total: MoneyResponse
+    items: list[OrderItemResponse]
+
+
+class RewardOfferResponse(ApiModel):
+    id: str
+    name: str
+    description: str
+    points_cost: int = Field(alias="pointsCost", ge=0)
+    eligible: bool
+    ineligibility_reason: str | None = Field(default=None, alias="ineligibilityReason")
+    expires_at: datetime | None = Field(default=None, alias="expiresAt")
+
+
+class RewardAccountResponse(ApiModel):
+    points_balance: int = Field(alias="pointsBalance", ge=0)
+    enrolled: bool
+    offers: list[RewardOfferResponse]
+
+
+def _require_customer(db: Session, identity: AuthIdentity):
+    customer = get_customer(db, identity.subject)
+    if customer is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Customer account not found",
+        )
+    return customer
+
+
+def _preferences_response(db: Session, customer_id: str) -> PreferencesResponse:
+    rows = (
+        db.query(CustomerPreference)
+        .filter(CustomerPreference.customer_id == customer_id)
+        .order_by(CustomerPreference.preference_key)
+        .all()
+    )
+    values = [
+        value
+        for value in get_customer_preferences(db, customer_id).values()
+        if value
+    ]
+    updated_at = max((row.updated_at for row in rows), default=None)
+    return PreferencesResponse(
+        dietary_preferences=values,
+        updated_at=updated_at,
+    )
+
+
+@router.get(
+    "/me/preferences",
+    response_model=PreferencesResponse,
+    summary="Load dietary preferences for an account customer",
+)
+async def get_preferences(
+    identity: Annotated[AuthIdentity, Depends(get_current_identity)],
+    db: Annotated[Session, Depends(get_db)],
+) -> PreferencesResponse:
+    customer = _require_customer(db, identity)
+    return _preferences_response(db, customer.id)
 
 
 @router.put(
     "/me/preferences",
     response_model=PreferencesResponse,
-    status_code=status.HTTP_200_OK,
     summary="Save dietary preferences for an account customer",
-    description="Update a customer's dietary preferences. "
-    "Preference matching is informational and never guarantees allergen safety.",
 )
 async def save_preferences(
     request: PreferencesRequest,
     identity: Annotated[AuthIdentity, Depends(get_current_identity)],
     db: Annotated[Session, Depends(get_db)],
 ) -> PreferencesResponse:
-    """
-    Save dietary preferences for the authenticated customer.
-    
-    - Requires authenticated customer account
-    - Preferences are informational only
-    - Matching is never an allergen-safety guarantee
-    - Preferences do not modify availability or restrict selection
-    """
-    if not identity.subject:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Customer account required",
-        )
-
-    customer = get_customer(db, identity.subject)
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer account not found",
-        )
-
-    preferences_dict = {
-        f"dietary_{i}": pref for i, pref in enumerate(request.dietary_preferences)
-    }
-    save_customer_preferences(db, identity.subject, preferences_dict)
+    customer = _require_customer(db, identity)
+    normalized = list(
+        dict.fromkeys(value.strip() for value in request.dietary_preferences)
+    )
+    db.query(CustomerPreference).filter(
+        CustomerPreference.customer_id == customer.id
+    ).delete(synchronize_session=False)
+    save_customer_preferences(
+        db,
+        customer.id,
+        {
+            f"dietary_{index}": value
+            for index, value in enumerate(normalized)
+            if value
+        },
+    )
     db.commit()
-
-    saved = get_customer_preferences(db, identity.subject)
-    return PreferencesResponse(dietary_preferences=saved)
+    return _preferences_response(db, customer.id)
 
 
 @router.get(
     "/me/orders",
-    response_model=OrderHistoryResponse,
-    status_code=status.HTTP_200_OK,
+    response_model=list[OrderHistoryItem],
     summary="Review the signed-in customer's order history",
-    description="Retrieve all historical orders for the authenticated customer. "
-    "Current item availability information is not included.",
 )
 async def get_order_history(
     identity: Annotated[AuthIdentity, Depends(get_current_identity)],
     db: Annotated[Session, Depends(get_db)],
-) -> OrderHistoryResponse:
-    """
-    Retrieve the authenticated customer's order history.
-    
-    - Requires authenticated customer account
-    - Returns orders in reverse chronological order
-    - Current menu availability is excluded
-    - Customers can use history to initiate new orders for available items
-    """
-    if not identity.subject:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Customer account required",
-        )
-
-    customer = get_customer(db, identity.subject)
-    if not customer:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Customer account not found",
-        )
-
+) -> list[OrderHistoryItem]:
+    customer = _require_customer(db, identity)
     orders = (
         db.query(Order)
-        .filter(Order.customer_id == identity.subject)
+        .filter(Order.customer_id == customer.id)
         .order_by(Order.created_at.desc())
         .all()
     )
-
-    history_items = [
+    location_names = {
+        location.id: location.name
+        for location in db.query(Location).filter(
+            Location.id.in_({order.location_id for order in orders})
+        )
+    }
+    return [
         OrderHistoryItem(
             id=order.id,
-            location_id=order.location_id,
-            fulfillment_method=order.fulfillment_method,
+            location_name=location_names.get(order.location_id, order.location_id),
+            placed_at=order.created_at,
             status=order.status,
-            total_minor=order.total_minor,
-            currency=order.currency,
-            created_at=order.created_at.isoformat(),
-            requested_fulfillment_at=(
-                order.requested_fulfillment_at.isoformat()
-                if order.requested_fulfillment_at
-                else None
+            total=MoneyResponse(
+                amount_minor=order.total_minor,
+                currency=order.currency,
             ),
-            confirmed_fulfillment_at=(
-                order.confirmed_fulfillment_at.isoformat()
-                if order.confirmed_fulfillment_at
-                else None
-            ),
+            items=[OrderItemResponse(name=item.item_name) for item in order.items],
         )
         for order in orders
     ]
 
-    return OrderHistoryResponse(orders=history_items)
+
+@router.get(
+    "/me/rewards",
+    response_model=RewardAccountResponse,
+    summary="Load reward balance and currently available offers",
+)
+async def get_rewards(
+    identity: Annotated[AuthIdentity, Depends(get_current_identity)],
+    db: Annotated[Session, Depends(get_db)],
+) -> RewardAccountResponse:
+    customer = _require_customer(db, identity)
+    account = get_reward_account_by_customer(db, customer.id)
+    rewards = (
+        db.query(Reward)
+        .filter(Reward.active.is_(True))
+        .order_by(Reward.name)
+        .all()
+    )
+    offers: list[RewardOfferResponse] = []
+    for reward in rewards:
+        eligible, reason = can_customer_use_reward(db, customer.id, reward.id)
+        offers.append(
+            RewardOfferResponse(
+                id=reward.id,
+                name=reward.name,
+                description=reward.description or "",
+                points_cost=0,
+                eligible=eligible,
+                ineligibility_reason=reason,
+                expires_at=reward.valid_until,
+            )
+        )
+    return RewardAccountResponse(
+        points_balance=get_or_create_account_balance(db, customer.id),
+        enrolled=account is not None,
+        offers=offers,
+    )
 
 
 __all__ = ["router"]

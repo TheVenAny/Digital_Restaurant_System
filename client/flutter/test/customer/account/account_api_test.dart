@@ -47,6 +47,57 @@ void main() {
     },
   );
 
+  test('loads saved preferences and reward eligibility', () async {
+    final requests = <http.Request>[];
+    final client = RestClient(
+      config: ApiConfig(baseUri: Uri.parse('https://example.test/api/v1/')),
+      accessTokenProvider: () async => 'customer-token',
+      httpClient: MockClient((request) async {
+        requests.add(request);
+        if (request.url.path.endsWith('/preferences')) {
+          return http.Response(
+            jsonEncode({
+              'dietaryPreferences': ['vegetarian'],
+              'updatedAt': '2026-11-21T12:00:00Z',
+            }),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({
+            'pointsBalance': 120,
+            'enrolled': true,
+            'offers': [
+              {
+                'id': 'reward-1',
+                'name': 'Five dollars off',
+                'description': 'Account reward',
+                'pointsCost': 0,
+                'eligible': true,
+              },
+            ],
+          }),
+          200,
+        );
+      }),
+    );
+    final api = CustomerAccountApi(client);
+
+    final preferences = await api.loadPreferences();
+    final rewards = await api.loadRewards();
+
+    expect(preferences.dietaryPreferences, {DietaryPreference.vegetarian});
+    expect(rewards.pointsBalance, 120);
+    expect(rewards.offers.single.eligible, isTrue);
+    expect(
+      requests.every(
+        (request) =>
+            request.headers['authorization'] == 'Bearer customer-token',
+      ),
+      isTrue,
+    );
+  });
+
   test('loads signed-in customer order history', () async {
     final api = CustomerAccountApi(
       clientFor(

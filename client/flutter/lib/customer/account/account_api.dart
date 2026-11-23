@@ -3,10 +3,12 @@ import '../menu/menu_models.dart';
 import 'account_models.dart';
 
 abstract interface class CustomerAccountGateway {
+  Future<CustomerPreferenceSnapshot> loadPreferences();
   Future<CustomerPreferenceSnapshot> savePreferences(
     CustomerPreferenceDraft preferences,
   );
   Future<List<AccountOrderSummary>> loadOrderHistory();
+  Future<RewardAccountSnapshot> loadRewards();
   Future<RewardAdjustedOrderSummary> applyReward({
     required String orderId,
     required String rewardId,
@@ -18,6 +20,15 @@ final class CustomerAccountApi implements CustomerAccountGateway {
   const CustomerAccountApi(this._client);
 
   final RestClient _client;
+
+  @override
+  Future<CustomerPreferenceSnapshot> loadPreferences() async {
+    final response = await _client.get<CustomerPreferenceSnapshot>(
+      '/customers/me/preferences',
+      decode: (json) => _decodePreferences(_object(json, 'preferences')),
+    );
+    return response.data;
+  }
 
   @override
   Future<CustomerPreferenceSnapshot> savePreferences(
@@ -41,6 +52,15 @@ final class CustomerAccountApi implements CustomerAccountGateway {
             .map((value) => _decodeOrder(_object(value, 'order')))
             .toList(growable: false);
       },
+    );
+    return response.data;
+  }
+
+  @override
+  Future<RewardAccountSnapshot> loadRewards() async {
+    final response = await _client.get<RewardAccountSnapshot>(
+      '/customers/me/rewards',
+      decode: (json) => _decodeRewards(_object(json, 'rewards')),
     );
     return response.data;
   }
@@ -125,6 +145,40 @@ final class CustomerAccountApi implements CustomerAccountGateway {
       throw const FormatException('Invalid reward-adjusted checkout totals');
     }
     return summary;
+  }
+
+  static RewardAccountSnapshot _decodeRewards(Map<String, Object?> json) {
+    final points = json['pointsBalance'];
+    final enrolled = json['enrolled'];
+    final offers = json['offers'];
+    if (points is! int || points < 0 || enrolled is! bool || offers is! List) {
+      throw const FormatException('Invalid reward account');
+    }
+    return RewardAccountSnapshot(
+      pointsBalance: points,
+      enrolled: enrolled,
+      offers: offers
+          .map((value) {
+            final offer = _object(value, 'reward offer');
+            final pointsCost = offer['pointsCost'];
+            final eligible = offer['eligible'];
+            if (pointsCost is! int || pointsCost < 0 || eligible is! bool) {
+              throw const FormatException('Invalid reward offer');
+            }
+            return RewardOffer(
+              id: _string(offer, 'id'),
+              name: _string(offer, 'name'),
+              description: offer['description'] is String
+                  ? offer['description']! as String
+                  : '',
+              pointsCost: pointsCost,
+              eligible: eligible,
+              ineligibilityReason: offer['ineligibilityReason'] as String?,
+              expiresAt: _optionalDateTime(offer['expiresAt'], 'expiresAt'),
+            );
+          })
+          .toList(growable: false),
+    );
   }
 
   static MenuMoney _money(Map<String, Object?> json, String key) {

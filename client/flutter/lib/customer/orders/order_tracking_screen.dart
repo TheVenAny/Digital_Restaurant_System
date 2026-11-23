@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../shared/data/websocket_client.dart';
 import 'order_models.dart';
 
 class PrivateOrderTrackingScreen extends StatelessWidget {
@@ -9,6 +10,7 @@ class PrivateOrderTrackingScreen extends StatelessWidget {
     this.onRefresh,
     this.isRefreshing = false,
     this.refreshError,
+    this.liveConnectionState = LiveConnectionState.disconnected,
     this.onExit,
     super.key,
   }) : assert(access.orderId == order.id);
@@ -18,6 +20,7 @@ class PrivateOrderTrackingScreen extends StatelessWidget {
   final VoidCallback? onRefresh;
   final bool isRefreshing;
   final String? refreshError;
+  final LiveConnectionState liveConnectionState;
   final VoidCallback? onExit;
 
   @override
@@ -56,6 +59,8 @@ class PrivateOrderTrackingScreen extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _PrivacyNotice(orderId: access.orderId),
+                  const SizedBox(height: 12),
+                  _LiveUpdateStatus(state: liveConnectionState),
                   if (refreshError != null) ...[
                     const SizedBox(height: 12),
                     _RefreshError(message: refreshError!),
@@ -94,6 +99,41 @@ class PrivateOrderTrackingScreen extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _LiveUpdateStatus extends StatelessWidget {
+  const _LiveUpdateStatus({required this.state});
+
+  final LiveConnectionState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final (icon, label) = switch (state) {
+      LiveConnectionState.connected => (Icons.wifi, 'Live updates connected'),
+      LiveConnectionState.connecting => (
+        Icons.sync,
+        'Connecting live updates…',
+      ),
+      LiveConnectionState.reconnecting => (
+        Icons.sync_problem,
+        'Reconnecting — showing last confirmed status',
+      ),
+      LiveConnectionState.disconnected => (
+        Icons.wifi_off,
+        'Live updates unavailable — refresh is available',
+      ),
+    };
+    return Semantics(
+      liveRegion: true,
+      child: Row(
+        children: [
+          Icon(icon, size: 18),
+          const SizedBox(width: 8),
+          Expanded(child: Text(label)),
+        ],
       ),
     );
   }

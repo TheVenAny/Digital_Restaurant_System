@@ -148,6 +148,21 @@ class _LocationCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
               ],
+              if (location.type == RestaurantLocationType.foodTruck &&
+                  location.coordinates != null) ...[
+                Text(
+                  'Current position: '
+                  '${location.coordinates!.latitude.toStringAsFixed(4)}, '
+                  '${location.coordinates!.longitude.toStringAsFixed(4)}',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                if (location.locationUpdatedAt != null)
+                  Text(
+                    'Updated ${_formatFreshness(location.locationUpdatedAt!)}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                const SizedBox(height: 8),
+              ],
               Row(
                 children: [
                   Container(
@@ -174,6 +189,13 @@ class _LocationCard extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  String _formatFreshness(DateTime updatedAt) {
+    final age = DateTime.now().toUtc().difference(updatedAt.toUtc());
+    if (age.isNegative || age.inMinutes < 1) return 'just now';
+    if (age.inMinutes < 60) return '${age.inMinutes} min ago';
+    return '${age.inHours} hr ago';
   }
 }
 

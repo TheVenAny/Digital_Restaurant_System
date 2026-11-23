@@ -243,7 +243,7 @@ class WebSocketSubscriptionManager:
             recipient_staff_id = envelope.data.get("recipientStaffId")
             return recipient_staff_id is None or recipient_staff_id == subscription.identity.subject
         if subscription.resource_kind == "location_operations":
-            return envelope.event_type.startswith(("location.", "inventory."))
+            return envelope.event_type.startswith(("location.", "inventory.", "menu."))
         return False
 
 

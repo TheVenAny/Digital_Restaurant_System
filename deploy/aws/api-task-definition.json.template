@@ -1,0 +1,58 @@
+{
+  "family": "restaurant-api",
+  "networkMode": "awsvpc",
+  "requiresCompatibilities": ["FARGATE"],
+  "cpu": "512",
+  "memory": "1024",
+  "executionRoleArn": "${ECS_EXECUTION_ROLE_ARN}",
+  "taskRoleArn": "${ECS_TASK_ROLE_ARN}",
+  "containerDefinitions": [
+    {
+      "name": "api",
+      "image": "${BACKEND_IMAGE}",
+      "essential": true,
+      "readonlyRootFilesystem": true,
+      "portMappings": [{"containerPort": 8000, "protocol": "tcp"}],
+      "command": [
+        "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000",
+        "--proxy-headers", "--forwarded-allow-ips=*"
+      ],
+      "environment": [
+        {"name": "APP_ENV", "value": "production"},
+        {"name": "LOG_LEVEL", "value": "${LOG_LEVEL}"},
+        {"name": "JWT_ISSUER", "value": "${JWT_ISSUER}"},
+        {"name": "JWT_AUDIENCE", "value": "${JWT_AUDIENCE}"},
+        {"name": "CORS_ALLOWED_ORIGINS", "value": "${CORS_ALLOWED_ORIGINS}"},
+        {"name": "PAYMENT_PROVIDER", "value": "${PAYMENT_PROVIDER}"},
+        {"name": "EVENT_RUNTIME_ENABLED", "value": "true"}
+      ],
+      "secrets": [
+        {"name": "DATABASE_URL", "valueFrom": "${APP_SECRET_ARN}:DATABASE_URL::"},
+        {"name": "REDIS_URL", "valueFrom": "${APP_SECRET_ARN}:REDIS_URL::"},
+        {"name": "JWT_SECRET", "valueFrom": "${APP_SECRET_ARN}:JWT_SECRET::"},
+        {"name": "STRIPE_SECRET_KEY", "valueFrom": "${APP_SECRET_ARN}:STRIPE_SECRET_KEY::"},
+        {"name": "STRIPE_WEBHOOK_SECRET", "valueFrom": "${APP_SECRET_ARN}:STRIPE_WEBHOOK_SECRET::"},
+        {"name": "MESSAGING_API_KEY", "valueFrom": "${APP_SECRET_ARN}:MESSAGING_API_KEY::"},
+        {"name": "MAPS_API_KEY", "valueFrom": "${APP_SECRET_ARN}:MAPS_API_KEY::"}
+      ],
+      "healthCheck": {
+        "command": [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=3)\" || exit 1"
+        ],
+        "interval": 30,
+        "timeout": 5,
+        "retries": 3,
+        "startPeriod": 30
+      },
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/restaurant/production/api",
+          "awslogs-region": "${AWS_REGION}",
+          "awslogs-stream-prefix": "ecs"
+        }
+      }
+    }
+  ]
+}

@@ -1,4 +1,5 @@
 export 'dine_in_menu_screen.dart';
+export 'dine_in_customer_flow.dart';
 export 'dining_api.dart';
 export 'dining_models.dart';
 export 'service_request_screen.dart';

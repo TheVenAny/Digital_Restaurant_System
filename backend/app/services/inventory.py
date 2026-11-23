@@ -15,6 +15,7 @@ async def record_authorized_adjustment(
     location_id: str,
     quantity_delta: int,
     notes: str | None = None,
+    reason: InventoryMovementReason | str = InventoryMovementReason.ADJUSTMENT,
 ) -> InventoryMovement:
     """Record an adjustment only after checking the actor's current location grant."""
     await authorize_location(
@@ -23,15 +24,16 @@ async def record_authorized_adjustment(
         "inventory.manage",
         authorization_backend,
     )
+    normalized_reason = InventoryMovementReason(reason)
     return _record_movement(
         db,
         ingredient_id,
         location_id,
         quantity_delta,
-        InventoryMovementReason.ADJUSTMENT,
+        normalized_reason,
         actor_id=identity.subject,
         notes=notes,
-        allow_negative_adjustment=True,
+        allow_negative_adjustment=normalized_reason == InventoryMovementReason.ADJUSTMENT,
     )
 
 
@@ -77,7 +79,8 @@ def consume_ingredients_for_order(
             
             if current_quantity < quantity_needed:
                 raise ValueError(
-                    f"Insufficient stock for ingredient {ingredient_id!r} at location {location_id!r}: "
+                    f"Insufficient stock for ingredient {ingredient_id!r} "
+                    f"at location {location_id!r}: "
                     f"need {quantity_needed}, have {current_quantity}"
                 )
     

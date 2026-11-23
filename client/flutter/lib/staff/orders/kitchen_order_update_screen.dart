@@ -44,6 +44,20 @@ class _KitchenOrderUpdateScreenState extends State<KitchenOrderUpdateScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant KitchenOrderUpdateScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.order.status == widget.order.status &&
+        oldWidget.order.fulfillmentMethod == widget.order.fulfillmentMethod) {
+      return;
+    }
+
+    final allowedStatuses = _allowedStatuses;
+    if (!allowedStatuses.contains(_selectedStatus)) {
+      _selectedStatus = allowedStatuses.firstOrNull;
+    }
+  }
+
+  @override
   void dispose() {
     _estimateController.dispose();
     super.dispose();

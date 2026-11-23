@@ -245,7 +245,7 @@ class EventStore:
         prefixes = {
             "staff_queue": ("order.",),
             "service_requests": ("service_request.", "table.assignment_changed"),
-            "location_operations": ("location.", "inventory."),
+            "location_operations": ("location.", "inventory.", "menu."),
         }
         try:
             return prefixes[resource_kind]

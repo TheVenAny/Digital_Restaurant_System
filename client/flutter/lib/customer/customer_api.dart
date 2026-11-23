@@ -52,6 +52,8 @@ final class CustomerApiClient {
     required List<Map<String, Object?>> items,
     String? idempotencyKey,
     String? deliveryAddress,
+    double? deliveryLatitude,
+    double? deliveryLongitude,
     DateTime? requestedFulfillmentAt,
   }) async {
     final key =
@@ -68,6 +70,10 @@ final class CustomerApiClient {
     if (deliveryAddress != null) {
       payload['deliveryAddress'] = deliveryAddress;
     }
+    if (deliveryLatitude != null && deliveryLongitude != null) {
+      payload['deliveryLatitude'] = deliveryLatitude;
+      payload['deliveryLongitude'] = deliveryLongitude;
+    }
 
     final response = await _restClient.post(
       '/orders',
@@ -76,6 +82,20 @@ final class CustomerApiClient {
       decode: (value) => Map<String, Object?>.from(value as Map),
     );
     return _hostedPaymentForOrder(response.data);
+  }
+
+  /// Saves optional order-update channels while keeping web tracking active.
+  Future<void> updateOrderNotifications({
+    required String orderId,
+    required String trackingAccessToken,
+    required Set<String> channels,
+  }) async {
+    await _restClient.put<void>(
+      '/orders/$orderId/notifications',
+      body: {'channels': channels.toList(growable: false)..sort()},
+      headers: {'X-Order-Access-Token': trackingAccessToken},
+      decode: (_) {},
+    );
   }
 
   Future<OrderTrackingViewData> fetchOrder({
@@ -94,10 +114,11 @@ final class CustomerApiClient {
     return OrderTrackingViewData.fromJson(response.data);
   }
 
-  /// Completes the hosted payment through the backend's simulated gateway.
+  /// Re-reads the server-authoritative payment outcome after hosted checkout.
   ///
-  /// Returns the updated order so the caller can confirm payment succeeded.
-  Future<OrderTrackingViewData> completeSimulatedPayment({
+  /// The client never declares a payment successful based on the browser
+  /// redirect alone; a verified provider webhook must update this resource.
+  Future<HostedPaymentViewData> fetchPaymentOutcome({
     required String orderId,
     String? trackingAccessToken,
   }) async {
@@ -105,13 +126,12 @@ final class CustomerApiClient {
     if (trackingAccessToken != null && trackingAccessToken.isNotEmpty) {
       headers['X-Order-Access-Token'] = trackingAccessToken;
     }
-    final response = await _restClient.post(
-      '/orders/$orderId/payment/simulate',
-      body: const {'outcome': 'paid'},
+    final response = await _restClient.get(
+      '/orders/$orderId',
       headers: headers,
       decode: (value) => Map<String, Object?>.from(value as Map),
     );
-    return OrderTrackingViewData.fromJson(response.data);
+    return _hostedPaymentForOrder(response.data);
   }
 
   Future<PrivateOrderAccess?> requestPrivateOrderAccess({
@@ -133,8 +153,34 @@ final class CustomerApiClient {
       return const Stream.empty();
     }
     final resource = ApiResource(kind: ApiResourceKind.order, id: orderId);
+    if (trackingAccessToken != null && trackingAccessToken.isNotEmpty) {
+      websocket.setAccessToken(trackingAccessToken);
+    }
     websocket.subscribe(resource);
-    return websocket.events.where((event) => event.resource == resource);
+    unawaited(websocket.connect().catchError((Object _) {}));
+    return websocket.events.where(
+      (event) =>
+          event.resource.kind == ApiResourceKind.order &&
+          event.resource.id == orderId,
+    );
+  }
+
+  Stream<LiveConnectionState> get liveConnectionStates =>
+      _websocketClient?.states ??
+      Stream<LiveConnectionState>.value(LiveConnectionState.disconnected);
+
+  Stream<Object> get liveErrors =>
+      _websocketClient?.errors ?? const Stream<Object>.empty();
+
+  void stopWatchingOrder(String orderId) {
+    final websocket = _websocketClient;
+    if (websocket == null) return;
+    websocket.unsubscribe(
+      ApiResource(kind: ApiResourceKind.order, id: orderId),
+    );
+    if (websocket.subscribedResources.isEmpty) {
+      unawaited(websocket.disconnect());
+    }
   }
 
   HostedPaymentViewData _hostedPaymentForOrder(Map<String, Object?> payload) {
@@ -149,8 +195,9 @@ final class CustomerApiClient {
       state: state,
       redirectUri: redirect is String ? Uri.tryParse(redirect) : null,
       detail: payload['message'] as String?,
-      trackingAccessToken:
-          trackingAccessToken is String ? trackingAccessToken : null,
+      trackingAccessToken: trackingAccessToken is String
+          ? trackingAccessToken
+          : null,
     );
   }
 

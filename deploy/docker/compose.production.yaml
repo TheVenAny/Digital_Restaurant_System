@@ -1,0 +1,74 @@
+# Production-like runtime overlay. PostgreSQL and Redis are managed services in
+# production and are therefore intentionally not declared here.
+x-runtime-environment: &runtime-environment
+  APP_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL from the secret store}
+  REDIS_URL: ${REDIS_URL:?Set REDIS_URL from the secret store}
+  JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET from the secret store}
+  JWT_ISSUER: ${JWT_ISSUER:?Set JWT_ISSUER}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:?Set JWT_AUDIENCE}
+  CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:?Set CORS_ALLOWED_ORIGINS}
+  PAYMENT_PROVIDER: ${PAYMENT_PROVIDER:-stripe}
+  STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:?Set STRIPE_SECRET_KEY from the secret store}
+  STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:?Set STRIPE_WEBHOOK_SECRET from the secret store}
+  MESSAGING_API_KEY: ${MESSAGING_API_KEY:?Set MESSAGING_API_KEY from the secret store}
+  MAPS_API_KEY: ${MAPS_API_KEY:?Set MAPS_API_KEY from the secret store}
+  EVENT_RUNTIME_ENABLED: ${EVENT_RUNTIME_ENABLED:-true}
+
+services:
+  migrate:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the immutable release image}
+    command:
+      - alembic
+      - -c
+      - migrations/alembic.ini
+      - upgrade
+      - head
+    environment: *runtime-environment
+    restart: "no"
+    profiles:
+      - migrate
+
+  api:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the immutable release image}
+    command:
+      - uvicorn
+      - app.main:app
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8000"
+      - --proxy-headers
+      - --forwarded-allow-ips=*
+    environment: *runtime-environment
+    ports:
+      - "${API_PORT:-8000}:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=3)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+
+  worker:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the immutable release image}
+    command:
+      - python
+      - -m
+      - app.worker
+    environment: *runtime-environment
+    init: true
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped

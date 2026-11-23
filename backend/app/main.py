@@ -86,9 +86,21 @@ logger = _build_logger()
 
 class RestaurantApp(FastAPI):
     def build_middleware_stack(self) -> ASGIApp:
+        configured_origins = [
+            origin.strip()
+            for origin in os.getenv("CORS_ALLOWED_ORIGINS", "").split(",")
+            if origin.strip()
+        ]
+        app_env = os.getenv("APP_ENV", "development").strip().lower()
+        local_origin_regex = (
+            r"^http://(localhost|127\.0\.0\.1)(:\d+)?$"
+            if app_env != "production" and not configured_origins
+            else None
+        )
         return CORSMiddleware(
             super().build_middleware_stack(),
-            allow_origin_regex=r"^http://(localhost|127\.0\.0\.1)(:\d+)?$",
+            allow_origins=configured_origins,
+            allow_origin_regex=local_origin_regex,
             allow_credentials=True,
             allow_methods=["*"],
             allow_headers=["*"],

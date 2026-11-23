@@ -9,6 +9,7 @@ class TableBillScreen extends StatefulWidget {
     required this.session,
     required this.bill,
     required this.onStartCheckout,
+    this.onBack,
     this.isSubmitting = false,
     this.checkoutError,
     super.key,
@@ -17,6 +18,7 @@ class TableBillScreen extends StatefulWidget {
   final DiningTableSession session;
   final DiningBill bill;
   final ValueChanged<MenuMoney> onStartCheckout;
+  final VoidCallback? onBack;
   final bool isSubmitting;
   final String? checkoutError;
 
@@ -38,7 +40,16 @@ class _TableBillScreenState extends State<TableBillScreen> {
         !widget.isSubmitting;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Table bill')),
+      appBar: AppBar(
+        title: const Text('Table bill'),
+        leading: widget.onBack == null
+            ? null
+            : IconButton(
+                tooltip: 'Back to dine-in menu',
+                onPressed: widget.onBack,
+                icon: const Icon(Icons.arrow_back),
+              ),
+      ),
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(

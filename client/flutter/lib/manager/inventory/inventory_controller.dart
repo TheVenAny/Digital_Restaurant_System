@@ -81,7 +81,10 @@ final class InventoryController extends ChangeNotifier {
   });
 
   Future<void> _handleLiveRefresh(LocationDataRefreshTarget target) async {
-    if (target == LocationDataRefreshTarget.inventory) await refresh();
+    if (target == LocationDataRefreshTarget.inventory ||
+        target == LocationDataRefreshTarget.menu) {
+      await refresh();
+    }
   }
 
   Future<void> _run(Future<void> Function() action) async {

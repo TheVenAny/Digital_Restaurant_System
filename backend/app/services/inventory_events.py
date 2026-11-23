@@ -76,7 +76,7 @@ def publish_menu_availability_changed_event(
     """
     return DEFAULT_EVENT_STORE.append(
         session,
-        "location.availability_changed",
+        "menu.availability_changed",
         "location",
         location_id,
         location_id=location_id,

@@ -31,6 +31,14 @@ class _DietaryPreferencesScreenState extends State<DietaryPreferencesScreen> {
   }
 
   @override
+  void didUpdateWidget(covariant DietaryPreferencesScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.preferences != widget.preferences && !widget.isSaving) {
+      _selected = {...widget.preferences.dietaryPreferences};
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text('Dietary preferences')),
