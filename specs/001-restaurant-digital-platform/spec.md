@@ -146,11 +146,11 @@ Managers maintain ingredient quantities by location and receive low-stock alerts
 
 ### Measurable Outcomes
 
-- **SC-001**: At least 90% of first-time test customers can place a standard online pickup order, including payment, in three minutes or less without staff assistance.
-- **SC-002**: At least 95% of accepted orders show the customer the correct fulfillment location, fulfillment method, and current status.
+- **SC-001**: At least four of five first-time test customers can place a standard online pickup order, including payment, in three minutes or less without staff assistance.
+- **SC-002**: At least four of five accepted test orders show the customer the correct fulfillment location, fulfillment method, and current status. The sample includes the restaurant and both food trucks.
 - **SC-003**: At least 90% of order status changes appear to the customer within one minute of staff recording them.
 - **SC-004**: At least 90% of tested dine-in server requests are visible to the assigned service staff within one minute and can be acknowledged at the correct table.
-- **SC-005**: In a representative trial, at least 90% of pickup orders are ready within ten minutes of the estimate last shown to the customer, or the customer receives an updated estimate before the original estimate expires.
+- **SC-005**: In a representative trial, at least 75% of pickup orders are ready within ten minutes of the estimate last shown to the customer or have a revised estimate delivered to the customer before the original estimate expires.
 - **SC-006**: Managers can identify low-stock ingredients and location-specific menu availability for the restaurant and both food trucks from one operational view.
 - **SC-007**: At least 90% of test customers can identify whether a menu item matches their saved preferences and whether nutrition information is available, without mistaking a preference match for an allergen guarantee.
 

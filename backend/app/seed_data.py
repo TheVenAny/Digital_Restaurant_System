@@ -2,13 +2,16 @@
 
 from datetime import timedelta
 
+from sqlalchemy import create_engine
+
+from app.acceptance_customer import provision_acceptance_customer
 from app.db.config import get_database_url
 from app.db.session import SessionLocal
-from app.domain.common import utcnow, utc_isoformat
-from app.domain.locations import Location
-from app.domain.menu import MenuItem, MenuItemLocation, MenuIngredient
+from app.domain.common import utc_isoformat, utcnow
 from app.domain.inventory.models import Ingredient, InventoryBalance
-from sqlalchemy import create_engine
+from app.domain.locations import Location
+from app.domain.menu import MenuIngredient, MenuItem, MenuItemLocation
+from app.domain.staff import Permission, Role, StaffAccount, StaffLocation
 
 
 def seed_database(session) -> None:
@@ -41,7 +44,7 @@ def seed_database(session) -> None:
         },
     )
 
-    food_truck = Location(
+    main_truck = Location(
         id="main-truck",
         name="Main Street Food Truck",
         type="food_truck",
@@ -64,9 +67,33 @@ def seed_database(session) -> None:
         },
     )
 
-    session.add_all([restaurant, food_truck])
+    riverfront_truck = Location(
+        id="riverfront-truck",
+        name="Riverfront Food Truck",
+        type="food_truck",
+        service_availability="open",
+        latitude=41.8892,
+        longitude=-87.6168,
+        location_updated_at=now - timedelta(minutes=3),
+        active=True,
+        service_modes=["pickup"],
+        timezone="America/Chicago",
+        capacity_per_slot=8,
+        hours={
+            "monday": [{"open": "10:30", "close": "19:30"}],
+            "tuesday": [{"open": "10:30", "close": "19:30"}],
+            "wednesday": [{"open": "10:30", "close": "19:30"}],
+            "thursday": [{"open": "10:30", "close": "19:30"}],
+            "friday": [{"open": "10:30", "close": "20:30"}],
+            "saturday": [{"open": "11:00", "close": "20:30"}],
+            "sunday": [{"open": "11:00", "close": "19:00"}],
+        },
+    )
+
+    locations = [restaurant, main_truck, riverfront_truck]
+    session.add_all(locations)
     session.flush()
-    print(f"  ✓ Created {len([restaurant, food_truck])} locations")
+    print(f"  ✓ Created {len(locations)} locations")
 
     print("\n🍔 Creating ingredients...")
     # Create ingredients for inventory management
@@ -78,7 +105,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     burger_bun = Ingredient(
         id="burger-bun",
         name="Burger Bun",
@@ -87,7 +114,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     lettuce = Ingredient(
         id="lettuce",
         name="Lettuce",
@@ -96,7 +123,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     tomato = Ingredient(
         id="tomato",
         name="Tomato",
@@ -105,7 +132,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     cheese = Ingredient(
         id="cheese",
         name="Cheese Slice",
@@ -114,7 +141,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     bacon = Ingredient(
         id="bacon",
         name="Bacon Strip",
@@ -123,7 +150,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     pizza_dough = Ingredient(
         id="pizza-dough",
         name="Pizza Dough Base",
@@ -132,7 +159,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     mozzarella = Ingredient(
         id="mozzarella",
         name="Mozzarella Cheese",
@@ -141,7 +168,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     tomato_sauce = Ingredient(
         id="tomato-sauce",
         name="Pizza Sauce",
@@ -150,7 +177,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     basil = Ingredient(
         id="basil",
         name="Fresh Basil",
@@ -159,7 +186,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     mixed_greens = Ingredient(
         id="mixed-greens",
         name="Mixed Greens",
@@ -168,7 +195,7 @@ def seed_database(session) -> None:
         created_at=now_str,
         updated_at=now_str,
     )
-    
+
     vinaigrette = Ingredient(
         id="vinaigrette",
         name="Balsamic Vinaigrette",
@@ -179,9 +206,18 @@ def seed_database(session) -> None:
     )
 
     ingredients = [
-        beef_patty, burger_bun, lettuce, tomato, cheese, bacon,
-        pizza_dough, mozzarella, tomato_sauce, basil,
-        mixed_greens, vinaigrette
+        beef_patty,
+        burger_bun,
+        lettuce,
+        tomato,
+        cheese,
+        bacon,
+        pizza_dough,
+        mozzarella,
+        tomato_sauce,
+        basil,
+        mixed_greens,
+        vinaigrette,
     ]
     session.add_all(ingredients)
     session.flush()
@@ -217,8 +253,16 @@ def seed_database(session) -> None:
                 "selections": [
                     {"id": "lettuce", "name": "Lettuce", "price_delta_minor": 0},
                     {"id": "tomato", "name": "Tomato", "price_delta_minor": 0},
-                    {"id": "onions", "name": "Onions", "price_delta_minor": 0,},
-                    {"id": "pickles", "name": "Pickles", "price_delta_minor": 0,},
+                    {
+                        "id": "onions",
+                        "name": "Onions",
+                        "price_delta_minor": 0,
+                    },
+                    {
+                        "id": "pickles",
+                        "name": "Pickles",
+                        "price_delta_minor": 0,
+                    },
                 ],
             },
             {
@@ -229,8 +273,16 @@ def seed_database(session) -> None:
                 "selections": [
                     {"id": "bacon", "name": "Bacon", "price_delta_minor": 150},
                     {"id": "cheese", "name": "Extra Cheese", "price_delta_minor": 100},
-                    {"id": "avocado", "name": "Avocado", "price_delta_minor": 200,},
-                    {"id": "grilled_onions", "name": "Grilled Onions", "price_delta_minor": 50,},
+                    {
+                        "id": "avocado",
+                        "name": "Avocado",
+                        "price_delta_minor": 200,
+                    },
+                    {
+                        "id": "grilled_onions",
+                        "name": "Grilled Onions",
+                        "price_delta_minor": 50,
+                    },
                 ],
             },
         ],
@@ -313,13 +365,11 @@ def seed_database(session) -> None:
         MenuIngredient(menu_item_id=burger.id, ingredient_id=burger_bun.id, quantity=1),
         MenuIngredient(menu_item_id=burger.id, ingredient_id=lettuce.id, quantity=2),
         MenuIngredient(menu_item_id=burger.id, ingredient_id=tomato.id, quantity=2),
-        
         # Pizza ingredients
         MenuIngredient(menu_item_id=pizza.id, ingredient_id=pizza_dough.id, quantity=1),
         MenuIngredient(menu_item_id=pizza.id, ingredient_id=mozzarella.id, quantity=200),
         MenuIngredient(menu_item_id=pizza.id, ingredient_id=tomato_sauce.id, quantity=100),
         MenuIngredient(menu_item_id=pizza.id, ingredient_id=basil.id, quantity=3),
-        
         # Salad ingredients
         MenuIngredient(menu_item_id=salad.id, ingredient_id=mixed_greens.id, quantity=150),
         MenuIngredient(menu_item_id=salad.id, ingredient_id=tomato.id, quantity=2),
@@ -353,74 +403,130 @@ def seed_database(session) -> None:
         currency="USD",
     )
 
-    # Food truck has burger and salad
-    truck_burger = MenuItemLocation(
+    # Main Street truck has burger and an intentionally unavailable salad.
+    main_truck_burger = MenuItemLocation(
         menu_item_id=burger.id,
-        location_id=food_truck.id,
+        location_id=main_truck.id,
         available=True,
         price_minor=1199,  # Higher price at truck
         currency="USD",
     )
-    truck_salad = MenuItemLocation(
+    main_truck_salad = MenuItemLocation(
         menu_item_id=salad.id,
-        location_id=food_truck.id,
+        location_id=main_truck.id,
         available=False,  # Out of stock
         price_minor=899,
         currency="USD",
     )
 
+    # Riverfront has its own prices and availability, independent of Main Street.
+    riverfront_truck_pizza = MenuItemLocation(
+        menu_item_id=pizza.id,
+        location_id=riverfront_truck.id,
+        available=True,
+        price_minor=1499,
+        currency="USD",
+    )
+    riverfront_truck_salad = MenuItemLocation(
+        menu_item_id=salad.id,
+        location_id=riverfront_truck.id,
+        available=False,
+        price_minor=849,
+        currency="USD",
+    )
+
     menu_location_links = [
-        restaurant_burger, restaurant_pizza, restaurant_salad,
-        truck_burger, truck_salad,
+        restaurant_burger,
+        restaurant_pizza,
+        restaurant_salad,
+        main_truck_burger,
+        main_truck_salad,
+        riverfront_truck_pizza,
+        riverfront_truck_salad,
     ]
     session.add_all(menu_location_links)
     session.flush()
     print(f"  ✓ Created {len(menu_location_links)} menu-location links")
 
     print("\n📦 Stocking ingredient inventory at each location...")
-    # Stock every ingredient at every location so orders can be accepted.
-    # Recipe quantities are gram-scale for some items, so stock generously.
+    # Stock every ingredient independently at every location. Riverfront mixed
+    # greens are deliberately below threshold so SC-006 has a visible low-stock
+    # condition without affecting restaurant or Main Street inventory.
     seeded_at = utc_isoformat(now)
     inventory_balances = [
         InventoryBalance(
             ingredient_id=ingredient.id,
             location_id=location.id,
-            quantity=10000,
+            quantity=(
+                50
+                if location.id == riverfront_truck.id and ingredient.id == mixed_greens.id
+                else 10000
+            ),
             low_stock_threshold=100,
             updated_at=seeded_at,
         )
         for ingredient in ingredients
-        for location in (restaurant, food_truck)
+        for location in locations
     ]
     session.add_all(inventory_balances)
     session.flush()
     print(f"  ✓ Created {len(inventory_balances)} inventory balances")
 
+    print("\n🔐 Creating local acceptance manager...")
+    manager_permissions = [
+        Permission(
+            id=f"permission-{name}",
+            name=name,
+            description=f"Local acceptance permission for {name}.",
+        )
+        for name in ("inventory.manage", "location.manage", "menu.manage", "staff.manage")
+    ]
+    manager_role = Role(
+        id="role-acceptance-manager",
+        name="manager",
+        description="Manager role used by the local acceptance fixture.",
+        permissions=manager_permissions,
+    )
+    manager = StaffAccount(
+        id="acceptance-manager",
+        login_identifier="acceptance-manager@local.test",
+        display_name="Acceptance Manager",
+        credential_reference="local-acceptance-token",
+    )
+    session.add_all([*manager_permissions, manager_role, manager])
+    session.flush()
+    manager_grants = [
+        StaffLocation(
+            id=f"acceptance-manager-{location.id}",
+            staff_account_id=manager.id,
+            location_id=location.id,
+            role_id=manager_role.id,
+        )
+        for location in locations
+    ]
+    session.add_all(manager_grants)
+    session.flush()
+    print(f"  ✓ Granted the acceptance manager access to {len(manager_grants)} locations")
+
+    acceptance_customer = provision_acceptance_customer(session)
+    print(f"  ✓ Created local acceptance customer {acceptance_customer.id}")
+
     session.commit()
     print("\n✅ Database seeded successfully!")
-    print(f"   • 2 locations created")
-    print(f"   • 3 menu items created")
-    print(f"   • 12 ingredients created")
-    print(f"   • 10 menu-ingredient links created")
-    print(f"   • 5 menu-location links created")
+    print(f"   • {len(locations)} locations created")
+    print("   • 3 menu items created")
+    print("   • 12 ingredients created")
+    print("   • 10 menu-ingredient links created")
+    print(f"   • {len(menu_location_links)} menu-location links created")
     print(f"   • {len(inventory_balances)} inventory balances created")
+    print(f"   • {len(manager_grants)} manager location grants created")
 
 
 if __name__ == "__main__":
-    # Initialize database engine
     database_url = get_database_url()
     print(f"\n🗄️  Database URL: {database_url}")
-    
-    engine = create_engine(database_url, future=True)
 
-    try:
-        # Seed data
-        print("\n🌱 Seeding database with test data...")
-        with SessionLocal(bind=engine) as session:
-            seed_database(session)
-            
-    except Exception as e:
-        print(f"\n❌ Error: {e}")
-        import traceback
-        traceback.print_exc()
-        exit(1)
+    engine = create_engine(database_url, future=True)
+    print("\n🌱 Seeding database with test data...")
+    with SessionLocal(bind=engine) as session:
+        seed_database(session)

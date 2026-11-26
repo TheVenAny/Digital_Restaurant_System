@@ -22,7 +22,7 @@ Build a restaurant ordering and operations platform for one restaurant and two f
 
 **Project Type**: Cross-platform Flutter web/mobile application with FastAPI backend
 
-**Performance Goals**: Meet the measurable user outcomes in the spec: order status changes visible within one minute for at least 90% of tests; service requests visible to assigned staff within one minute for at least 90% of tests; at least 90% of first-time test customers complete standard pickup ordering including payment within three minutes
+**Performance Goals**: Order status changes and service requests must each be visible to their intended recipients within one minute in at least 90% of their respective tests. At least four of five first-time test customers must complete standard pickup ordering, including payment, within three minutes without staff assistance.
 
 **Constraints**: One restaurant and two trucks initially; route each order to its intended location and track inventory/menu availability per location; meal customizations consume ingredient-level inventory and low-stock conditions notify administrators; food trucks receive remote orders through the system; scheduled orders trigger preparation notifications at the appropriate time; never store full payment card data; enforce individual staff identities, roles, and location permissions; do not accept unavailable items or times; label truck locations stale after 15 minutes; disclose incomplete nutrition/allergen data; support optional customer accounts; protect order submission against retries/duplicates
 

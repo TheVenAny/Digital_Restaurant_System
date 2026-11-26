@@ -112,6 +112,7 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
 
       List<dynamic>? submittedItems;
+      Object? submittedNotifications;
       final client = MockClient((request) async {
         final path = request.url.path;
         final Object data;
@@ -165,7 +166,9 @@ void main() {
             request.headers['idempotency-key']!.length,
             greaterThanOrEqualTo(16),
           );
-          submittedItems = jsonDecode(request.body)['items'] as List;
+          final payload = jsonDecode(request.body) as Map<String, dynamic>;
+          submittedItems = payload['items'] as List;
+          submittedNotifications = payload['notifications'];
           return http.Response('{"detail":"Test stops before payment"}', 422);
         }
         return http.Response(
@@ -227,9 +230,28 @@ void main() {
         await tester.tap(find.text('As soon as possible'));
         await tester.pumpAndSettle();
         expect(find.byKey(const Key('scheduled-time')), findsOneWidget);
+        final emailUpdates = find.text('Email updates');
+        await tester.ensureVisible(emailUpdates);
+        await tester.tap(emailUpdates);
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Place Order'));
         await tester.tap(find.text('Place Order'));
         await tester.pumpAndSettle();
+        expect(
+          find.text('Enter an email address for order updates.'),
+          findsOneWidget,
+        );
+        expect(submittedItems, isNull);
+        final emailField = find.byKey(const Key('order-notification-email'));
+        await tester.ensureVisible(emailField);
+        await tester.enterText(emailField, 'guest@example.test');
+        await tester.ensureVisible(find.text('Place Order'));
+        await tester.tap(find.text('Place Order'));
+        await tester.pumpAndSettle();
+        expect(submittedNotifications, {
+          'channels': ['email'],
+          'email': 'guest@example.test',
+        });
         expect(submittedItems, [
           {
             'menuItemId': 'burger',
@@ -247,6 +269,113 @@ void main() {
       }, () => client);
     },
   );
+
+  testWidgets('truck pickup refreshes availability and confirms a move', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    var positionStale = true;
+    var latitude = 41.8835;
+    var orderPosts = 0;
+    final client = MockClient((request) async {
+      final Object data;
+      switch (request.url.path) {
+        case '/api/v1/locations':
+          data = [
+            {
+              'id': 'main-truck',
+              'name': 'Main Street Food Truck',
+              'type': 'food_truck',
+              'serviceAvailability': positionStale ? 'unavailable' : 'open',
+              'locationStale': positionStale,
+              'locationUpdatedAt': '2026-11-26T19:00:00Z',
+              'coordinates': {'latitude': latitude, 'longitude': -87.62},
+            },
+          ];
+        case '/api/v1/locations/main-truck/menu':
+          data = [
+            {
+              'id': 'burger',
+              'name': 'Burger',
+              'available': !positionStale,
+              'price': {'amountMinor': 1000, 'currency': 'USD'},
+              'options': [],
+            },
+          ];
+        case '/api/v1/orders':
+          expect(request.method, 'POST');
+          expect(jsonDecode(request.body)['locationId'], 'main-truck');
+          orderPosts++;
+          return http.Response('{"detail":"Test stops before payment"}', 422);
+        default:
+          throw StateError('Unexpected request to ${request.url.path}');
+      }
+      return http.Response(jsonEncode(data), 200);
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        RestaurantApp(
+          config: ApiConfig(baseUri: Uri.parse('http://localhost:8000/api/v1')),
+          liveUpdatesEnabled: false,
+        ),
+      );
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const Key('customer-portal')),
+          matching: find.text('Open'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final truck = find.text('Main Street Food Truck');
+      expect(find.textContaining('Last reported position'), findsOneWidget);
+      expect(find.textContaining('Current position'), findsNothing);
+      await tester.tap(truck);
+      await tester.pumpAndSettle();
+      expect(find.text('Unavailable'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.arrow_back));
+      await tester.pumpAndSettle();
+
+      positionStale = false;
+      await tester.tap(find.byTooltip('Refresh locations'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Current position'), findsOneWidget);
+      await tester.tap(truck);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add to Cart'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Checkout (1 items)'));
+      await tester.pumpAndSettle();
+
+      final placeOrder = find.text('Place Order');
+      positionStale = true;
+      await tester.ensureVisible(placeOrder);
+      await tester.tap(placeOrder);
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('currently unavailable for pickup'),
+        findsOneWidget,
+      );
+      expect(orderPosts, 0);
+
+      positionStale = false;
+      latitude = 41.887;
+      await tester.ensureVisible(placeOrder);
+      await tester.tap(placeOrder);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Pickup location changed'), findsOneWidget);
+      expect(find.textContaining('41.8870'), findsOneWidget);
+      expect(orderPosts, 0);
+      await tester.tap(find.text('Use updated location'));
+      await tester.pumpAndSettle();
+      expect(orderPosts, 1);
+    }, () => client);
+  });
 
   testWidgets('direct tracking link opens a scrollable meal tracker', (
     tester,

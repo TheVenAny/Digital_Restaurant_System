@@ -71,6 +71,33 @@ def publish_open_service_request_event(
     )
 
 
+def publish_service_request_update_event(
+    session: Session,
+    table: DiningTable,
+    request: ServiceRequest,
+    *,
+    recipient_staff_id: str,
+) -> EventEnvelope:
+    return DEFAULT_EVENT_STORE.append(
+        session,
+        "service_request.updated",
+        "service_request",
+        request.id,
+        location_id=table.location_id,
+        data={
+            "requestId": request.id,
+            "tableId": table.id,
+            "tableLabel": table.table_label,
+            "requestType": request.request_type,
+            "status": request.status,
+            "staffMemberId": request.staff_member_id,
+            "updatedAt": utc_isoformat(request.updated_at),
+            "recipientStaffId": recipient_staff_id,
+        },
+        occurred_at=request.updated_at,
+    )
+
+
 @event.listens_for(Session, "before_flush")
 def _publish_table_assignment_changes(
     session: Session, flush_context: object, instances: object
@@ -89,5 +116,6 @@ def _publish_table_assignment_changes(
 
 __all__ = [
     "publish_open_service_request_event",
+    "publish_service_request_update_event",
     "publish_table_assignment_event",
 ]

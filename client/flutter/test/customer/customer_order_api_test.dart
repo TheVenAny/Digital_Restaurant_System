@@ -53,6 +53,8 @@ void main() {
         deliveryLatitude: 40.4237,
         deliveryLongitude: -86.9212,
         requestedFulfillmentAt: scheduledAt,
+        notificationEmail: 'guest@example.test',
+        notificationPhone: '+12025550123',
       );
       await api.updateOrderNotifications(
         orderId: payment.orderId,
@@ -65,6 +67,11 @@ void main() {
       expect(orderPayload['deliveryAddress'], '100 Main Street');
       expect(orderPayload['deliveryLatitude'], 40.4237);
       expect(orderPayload['deliveryLongitude'], -86.9212);
+      expect(orderPayload['notifications'], {
+        'channels': ['email', 'text'],
+        'email': 'guest@example.test',
+        'phone': '+12025550123',
+      });
       expect(
         orderPayload['requestedFulfillmentAt'],
         scheduledAt.toIso8601String(),

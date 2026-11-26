@@ -4,6 +4,9 @@
 
 - Connect to `/api/v1/events` over `wss://` in deployed environments.
 - Authenticate with the same short-lived staff/customer bearer identity used by REST. Do not put long-lived credentials in a query string.
+- Guest trackers exchange their private order token in the `X-Order-Access-Token` header at
+  `POST /orders/{orderId}/tracking/events-token`. The returned five-minute credential grants
+  event access to that order and uses a separate audience from regular API credentials.
 - The server authorizes each subscription against the order owner or the staff member's current role and location grants. A client cannot subscribe to an arbitrary location or order by identifier alone.
 - REST remains the source for initial state and recovery. WebSocket events are notifications of committed state changes, not the only copy of business data.
 

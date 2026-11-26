@@ -121,7 +121,11 @@ class _MenuManagementScreenState extends State<MenuManagementScreen> {
                       SwitchListTile(
                         key: Key('menu-available-${managed.item.id}'),
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Available at this location'),
+                        title: Text(
+                          managed.item.available
+                              ? 'Available at this location'
+                              : 'Unavailable at this location',
+                        ),
                         value: managed.item.available,
                         onChanged: widget.isSaving
                             ? null

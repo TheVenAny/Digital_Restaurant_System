@@ -1,24 +1,31 @@
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from sqlalchemy import select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.auth.jwt import AuthIdentity, get_current_identity
 from app.db.session import get_db
-from app.domain.common import generate_opaque_id, utc_isoformat
+from app.domain.common import generate_opaque_id, utc_isoformat, utcnow
 from app.domain.dining import (
     DiningTable,
+    DiningTableSession,
     ServiceRequest,
+    TableAssignment,
     require_active_table_session,
 )
 from app.domain.locations import get_active_location
 from app.domain.menu import MenuItem, MenuItemLocation
 from app.domain.orders.models import Order, OrderItem
+from app.domain.staff import StaffAccount, get_location_grant
 from app.services.billing import BillingError, checkout_table_bill, get_table_bill
-from app.services.dining_events import publish_open_service_request_event
+from app.services.dining_events import (
+    publish_open_service_request_event,
+    publish_service_request_update_event,
+)
 from app.services.meal_tracking import serialize_meal_prep
 from app.services.orders import CheckoutValidationError, build_checkout_order_items, validate_checkout
 
@@ -42,6 +49,10 @@ class ServiceRequestInput(BaseModel):
     requestType: str = Field(..., pattern=r"^(server|bill|other)$")
     note: str | None = Field(default=None, max_length=500)
     model_config = ConfigDict(populate_by_name=True, extra="ignore")
+
+
+class StaffServiceRequestInput(BaseModel):
+    status: Literal["claimed", "handled"]
 
 
 class TableBillCheckoutInput(BaseModel):
@@ -142,6 +153,130 @@ def _serialize_service_request(request: ServiceRequest) -> dict[str, Any]:
     }
 
 
+def _staff_request_payload(
+    request: ServiceRequest, table: DiningTable, staff: StaffAccount
+) -> dict[str, Any]:
+    return {
+        **_serialize_service_request(request),
+        "tableLabel": table.table_label,
+        "locationId": table.location_id,
+        "claimedByName": staff.display_name if request.staff_member_id == staff.id else None,
+    }
+
+
+def _require_service_staff(db: Session, subject: str, location_id: str) -> StaffAccount:
+    staff = db.get(StaffAccount, subject)
+    if (
+        staff is None
+        or not staff.is_active
+        or not location_id.strip()
+        or get_location_grant(db, subject, location_id) is None
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This staff member is not authorized for the requested location.",
+        )
+    return staff
+
+
+def _active_service_assignments():
+    now = utcnow()
+    return (
+        select(TableAssignment)
+        .where(
+            TableAssignment.table_id == DiningTable.id,
+            TableAssignment.status == "assigned",
+            TableAssignment.assigned_at <= now,
+            or_(TableAssignment.released_at.is_(None), TableAssignment.released_at > now),
+        )
+        .order_by(TableAssignment.assigned_at.desc(), TableAssignment.id.desc())
+        .limit(1)
+        .correlate(DiningTable)
+    )
+
+
+def _assigned_service_requests(subject: str):
+    assigned_staff = _active_service_assignments().with_only_columns(
+        TableAssignment.staff_member_id
+    ).scalar_subquery()
+    session_start = (
+        select(func.max(DiningTableSession.started_at))
+        .where(
+            DiningTableSession.table_id == DiningTable.id,
+            DiningTableSession.status == "active",
+            DiningTableSession.ended_at.is_(None),
+        )
+        .correlate(DiningTable)
+        .scalar_subquery()
+    )
+    return (
+        select(ServiceRequest, DiningTable)
+        .join(DiningTable, ServiceRequest.table_id == DiningTable.id)
+        .where(
+            DiningTable.active.is_(True),
+            assigned_staff == subject,
+            ServiceRequest.created_at >= session_start,
+        )
+    )
+
+
+@router.get("/staff/service-requests", summary="List requests for tables assigned to staff")
+def list_staff_service_requests(
+    locationId: str,
+    identity: Annotated[AuthIdentity, Depends(get_current_identity)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[dict[str, Any]]:
+    staff = _require_service_staff(db, identity.subject, locationId)
+    rows = db.execute(
+        _assigned_service_requests(identity.subject)
+        .where(
+            DiningTable.location_id == locationId,
+            ServiceRequest.status.in_(("open", "claimed", "handled")),
+        )
+        .order_by(ServiceRequest.created_at, ServiceRequest.id)
+    )
+    return [_staff_request_payload(request, table, staff) for request, table in rows]
+
+
+@router.patch("/staff/service-requests/{requestId}", summary="Claim or handle a table request")
+def update_staff_service_request(
+    requestId: str,
+    payload: StaffServiceRequestInput,
+    identity: Annotated[AuthIdentity, Depends(get_current_identity)],
+    db: Annotated[Session, Depends(get_db)],
+) -> dict[str, Any]:
+    row = db.execute(
+        _assigned_service_requests(identity.subject)
+        .where(ServiceRequest.id == requestId)
+        .with_for_update(of=ServiceRequest)
+    ).one_or_none()
+    if row is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This service request is not assigned to you at an active table.",
+        )
+    request, table = row
+    staff = _require_service_staff(db, identity.subject, table.location_id)
+
+    if request.status == payload.status and request.staff_member_id == staff.id:
+        return _staff_request_payload(request, table, staff)
+    if payload.status == "claimed" and request.status == "open":
+        request.claim(staff_member_id=staff.id)
+    elif payload.status == "handled" and request.status == "claimed":
+        request.staff_member_id = staff.id
+        request.handle()
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="The service request cannot be moved to the requested status.",
+        )
+
+    publish_service_request_update_event(db, table, request, recipient_staff_id=staff.id)
+    response = _staff_request_payload(request, table, staff)
+    db.commit()
+    return response
+
+
 @router.get(
     "/tables/{tableId}/bill",
     summary="Review the current bill for an active table",
@@ -233,13 +368,10 @@ def create_service_request(
         )
 
     current_session = table.current_session
-    active_assignment = next(
-        (
-            assignment
-            for assignment in reversed(table.assignments)
-            if assignment.is_active()
-        ),
-        None,
+    active_assignment = db.scalar(
+        _active_service_assignments()
+        .join(DiningTable, TableAssignment.table_id == DiningTable.id)
+        .where(DiningTable.id == table.id)
     )
     try:
         require_active_table_session(

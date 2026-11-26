@@ -24,6 +24,7 @@ from app.events import (
     WebSocketSubscriptionManager,
     run_event_runtime,
 )
+from app.events.authorization import authorize_subscription as authorize_event_subscription
 
 __all__ = ["DomainError", "app", "create_app"]
 
@@ -112,6 +113,8 @@ def create_app(
     authorize_subscription: SubscriptionAuthorizer | None = None,
     event_runtime_enabled: bool | None = None,
 ) -> FastAPI:
+    if authorize_subscription is None:
+        authorize_subscription = authorize_event_subscription
     if event_runtime_enabled is None:
         runtime_setting = os.getenv("EVENT_RUNTIME_ENABLED", "true").strip().lower()
         if runtime_setting not in {"true", "false", "1", "0"}:

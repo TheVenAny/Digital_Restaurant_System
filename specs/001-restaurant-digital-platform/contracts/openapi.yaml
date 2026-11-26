@@ -138,20 +138,42 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              required: [channels]
-              properties:
-                channels:
-                  type: array
-                  uniqueItems: true
-                  items:
-                    type: string
-                    enum: [email, text]
+              $ref: "#/components/schemas/OrderNotificationSelection"
       responses:
         "204":
           description: Preferences saved; the order tracker remains available
         "422":
-          description: Channel is unavailable or consent/verification is missing
+          description: A selected channel needs a valid destination
+  /orders/notifications/verify:
+    get:
+      tags: [Orders]
+      summary: Open the destination confirmation page from a message
+      responses:
+        "200":
+          description: Confirmation page that reads the link token from the URL fragment
+          content:
+            text/html:
+              schema:
+                type: string
+    post:
+      tags: [Orders]
+      summary: Confirm a destination using its private link token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+                  maxLength: 97
+      responses:
+        "204":
+          description: Destination confirmed; the current order status is queued
+        "404":
+          description: Invalid, expired, or revoked confirmation link
   /staff/queue:
     get:
       tags: [Staff]
@@ -791,11 +813,35 @@ components:
           minimum: -180
           maximum: 180
           description: Supply with deliveryLatitude to check the configured delivery radius.
+        notifications:
+          $ref: "#/components/schemas/OrderNotificationSelection"
         items:
           type: array
           minItems: 1
           items:
             $ref: "#/components/schemas/OrderLineInput"
+    OrderNotificationSelection:
+      type: object
+      required: [channels]
+      description: >
+        Selecting a channel opts in for this order. Supply a destination for each
+        new channel. An authorized update can omit addresses already saved for
+        retained channels. An empty list revokes all consent for this order.
+      properties:
+        channels:
+          type: array
+          uniqueItems: true
+          items:
+            type: string
+            enum: [email, text]
+        email:
+          type: [string, 'null']
+          format: email
+          maxLength: 254
+        phone:
+          type: [string, 'null']
+          maxLength: 32
+          description: International number with country code, such as +12025550123.
     TableOrder:
       type: object
       required: [items]

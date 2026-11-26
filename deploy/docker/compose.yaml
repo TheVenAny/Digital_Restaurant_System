@@ -12,9 +12,16 @@ services:
       - "8000"
     environment:
       APP_ENV: ${APP_ENV:-development}
+      LOCAL_TEST_CHECKOUT: ${LOCAL_TEST_CHECKOUT:-false}
+      STRIPE_SANDBOX_SECRET_KEY: ${STRIPE_SANDBOX_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      STRIPE_SANDBOX_RETURN_URL: ${STRIPE_SANDBOX_RETURN_URL:-}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://restaurant:restaurant@postgres:5432/restaurant}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET: ${JWT_SECRET:-local-acceptance-secret-change-before-deploying-2026}
+      JWT_ISSUER: ${JWT_ISSUER:-http://localhost:8000}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-restaurant-api}
     depends_on:
       postgres:
         condition: service_healthy
@@ -36,8 +43,14 @@ services:
     environment:
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      MESSAGING_WEBHOOK_URL: ${MESSAGING_WEBHOOK_URL:-}
+      MESSAGING_PUBLIC_API_BASE_URL: ${MESSAGING_PUBLIC_API_BASE_URL:-}
+      MESSAGING_API_KEY: ${MESSAGING_API_KEY:-}
       DATABASE_URL: ${DATABASE_URL:-postgresql+psycopg://restaurant:restaurant@postgres:5432/restaurant}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
+      JWT_SECRET: ${JWT_SECRET:-local-acceptance-secret-change-before-deploying-2026}
+      JWT_ISSUER: ${JWT_ISSUER:-http://localhost:8000}
+      JWT_AUDIENCE: ${JWT_AUDIENCE:-restaurant-api}
     depends_on:
       postgres:
         condition: service_healthy

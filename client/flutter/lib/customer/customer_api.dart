@@ -55,6 +55,8 @@ final class CustomerApiClient {
     double? deliveryLatitude,
     double? deliveryLongitude,
     DateTime? requestedFulfillmentAt,
+    String? notificationEmail,
+    String? notificationPhone,
   }) async {
     final key =
         idempotencyKey ?? DateTime.now().microsecondsSinceEpoch.toString();
@@ -62,6 +64,15 @@ final class CustomerApiClient {
       'locationId': locationId,
       'fulfillmentMethod': fulfillmentMethod,
       'items': items,
+      if (notificationEmail != null || notificationPhone != null)
+        'notifications': {
+          'channels': [
+            if (notificationEmail != null) 'email',
+            if (notificationPhone != null) 'text',
+          ],
+          'email': ?notificationEmail,
+          'phone': ?notificationPhone,
+        },
       if (requestedFulfillmentAt != null)
         'requestedFulfillmentAt': requestedFulfillmentAt
             .toUtc()
@@ -89,10 +100,16 @@ final class CustomerApiClient {
     required String orderId,
     required String trackingAccessToken,
     required Set<String> channels,
+    String? email,
+    String? phone,
   }) async {
     await _restClient.put<void>(
       '/orders/$orderId/notifications',
-      body: {'channels': channels.toList(growable: false)..sort()},
+      body: {
+        'channels': channels.toList(growable: false)..sort(),
+        'email': ?email,
+        'phone': ?phone,
+      },
       headers: {'X-Order-Access-Token': trackingAccessToken},
       decode: (_) {},
     );
@@ -147,6 +164,18 @@ final class CustomerApiClient {
     );
   }
 
+  Future<HostedPaymentViewData> completeTestPayment(
+    PrivateOrderAccess access,
+  ) async {
+    final response = await _restClient.post(
+      '/orders/${Uri.encodeComponent(access.orderId)}/payment/simulate',
+      headers: {'X-Order-Access-Token': access.trackingAccessToken},
+      body: const {'outcome': 'paid'},
+      decode: (value) => Map<String, Object?>.from(value as Map),
+    );
+    return _hostedPaymentForOrder(response.data);
+  }
+
   Stream<ApiEvent> watchOrder(String orderId, {String? trackingAccessToken}) {
     final websocket = _websocketClient;
     if (websocket == null) {
@@ -154,7 +183,20 @@ final class CustomerApiClient {
     }
     final resource = ApiResource(kind: ApiResourceKind.order, id: orderId);
     if (trackingAccessToken != null && trackingAccessToken.isNotEmpty) {
-      websocket.setAccessToken(trackingAccessToken);
+      websocket.setAccessTokenProvider(() async {
+        final response = await _restClient.post<String>(
+          '/orders/${Uri.encodeComponent(orderId)}/tracking/events-token',
+          headers: {'X-Order-Access-Token': trackingAccessToken},
+          decode: (value) {
+            final token = value is Map ? value['accessToken'] : null;
+            if (token is! String || token.isEmpty) {
+              throw const FormatException('Missing live order access token');
+            }
+            return token;
+          },
+        );
+        return response.data;
+      });
     }
     websocket.subscribe(resource);
     unawaited(websocket.connect().catchError((Object _) {}));
@@ -194,6 +236,9 @@ final class CustomerApiClient {
       orderId: orderId is String ? orderId : 'unknown-order',
       state: state,
       redirectUri: redirect is String ? Uri.tryParse(redirect) : null,
+      localTestCheckout:
+          paymentAction is Map &&
+          paymentAction['type'] == 'local_test_checkout',
       detail: payload['message'] as String?,
       trackingAccessToken: trackingAccessToken is String
           ? trackingAccessToken

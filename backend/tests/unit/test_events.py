@@ -12,6 +12,10 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.auth.jwt import AuthIdentity
 from app.db.base import Base
+from app.db.session import get_db
+from app.domain.orders.models import Order, OrderItem
+from app.domain.staff import Role, StaffAccount, StaffLocation
+from app.events.authorization import build_subscription_authorizer
 from app.events.models import EventRecord, OutboxRecord
 from app.events.outbox import EventEnvelope, EventStore, ReplayUnavailable, ResourceRef
 from app.events.relay import EVENTS_CHANNEL, OutboxDispatcher
@@ -80,15 +84,11 @@ def test_event_and_outbox_share_the_callers_transaction(session_factory) -> None
         assert session.scalar(select(EventRecord)) is None
         assert session.scalar(select(OutboxRecord)) is None
 
-        envelope = store.append(
-            session, "order.created", "order", "order-1", location_id="loc-1"
-        )
+        envelope = store.append(session, "order.created", "order", "order-1", location_id="loc-1")
         session.commit()
 
     with session_factory() as session:
-        event = session.scalar(
-            select(EventRecord).where(EventRecord.event_id == envelope.event_id)
-        )
+        event = session.scalar(select(EventRecord).where(EventRecord.event_id == envelope.event_id))
         outbox = session.scalar(
             select(OutboxRecord).where(OutboxRecord.event_id == envelope.event_id)
         )
@@ -108,8 +108,9 @@ def test_event_and_outbox_share_the_callers_transaction(session_factory) -> None
 def test_event_envelopes_reject_sensitive_fields(
     session_factory, sensitive_data: dict[str, object]
 ) -> None:
-    with session_factory() as session, pytest.raises(
-        ValueError, match="prohibited sensitive field"
+    with (
+        session_factory() as session,
+        pytest.raises(ValueError, match="prohibited sensitive field"),
     ):
         EventStore().append(
             session,
@@ -196,9 +197,7 @@ def test_failed_event_blocks_later_events_for_same_resource(session_factory) -> 
 def test_replay_is_ordered_and_rejects_foreign_or_missing_cursor(session_factory) -> None:
     store = EventStore()
     with session_factory() as session:
-        first = store.append(
-            session, "order.created", "order", "order-1", location_id="loc-1"
-        )
+        first = store.append(session, "order.created", "order", "order-1", location_id="loc-1")
         second = store.append(
             session,
             "order.status_changed",
@@ -280,7 +279,10 @@ def test_subscriptions_require_authorization_and_reauthorize_delivery() -> None:
     async def run() -> None:
         with pytest.raises(SubscriptionError):
             await manager.subscribe(
-                websocket, identity, {"resource": {"kind": "order", "id": "order-1"}}, authorizer=None
+                websocket,
+                identity,
+                {"resource": {"kind": "order", "id": "order-1"}},
+                authorizer=None,
             )
 
         confirmation = await manager.subscribe(
@@ -312,6 +314,68 @@ def test_subscriptions_require_authorization_and_reauthorize_delivery() -> None:
         assert len(checks) == 3
 
     asyncio.run(run())
+
+
+def test_database_subscription_authorizer_checks_ownership_and_live_grants(
+    session_factory,
+) -> None:
+    with session_factory() as session:
+        role = Role(id="role-staff", name="staff")
+        staff = StaffAccount(
+            id="staff-1",
+            login_identifier="staff-1@example.test",
+        )
+        inactive_staff = StaffAccount(
+            id="staff-inactive",
+            login_identifier="staff-inactive@example.test",
+            status="inactive",
+        )
+        session.add_all([role, staff, inactive_staff])
+        session.flush()
+        session.add_all(
+            [
+                StaffLocation(
+                    id="grant-staff-1",
+                    staff_account_id=staff.id,
+                    location_id="loc-1",
+                    role_id=role.id,
+                ),
+                StaffLocation(
+                    id="grant-staff-inactive",
+                    staff_account_id=inactive_staff.id,
+                    location_id="loc-1",
+                    role_id=role.id,
+                ),
+                Order(
+                    id="order-1",
+                    customer_id="customer-1",
+                    location_id="loc-1",
+                    currency="USD",
+                    items=[
+                        OrderItem(
+                            id="order-item-1",
+                            order_id="order-1",
+                            menu_item_id="item-1",
+                            item_name="Test item",
+                            currency="USD",
+                        )
+                    ],
+                ),
+            ]
+        )
+        session.commit()
+
+    authorize = build_subscription_authorizer(session_factory)
+    customer = AuthIdentity(subject="customer-1", claims={})
+    staff_identity = AuthIdentity(subject="staff-1", claims={})
+    inactive_identity = AuthIdentity(subject="staff-inactive", claims={})
+
+    assert authorize(customer, "order", "order-1", None)
+    assert authorize(staff_identity, "order", "order-1", "loc-1")
+    assert authorize(staff_identity, "location_operations", "loc-1", "loc-1")
+    assert not authorize(staff_identity, "location_operations", "loc-2", "loc-2")
+    assert not authorize(staff_identity, "location_operations", "loc-1", "loc-2")
+    assert not authorize(inactive_identity, "location_operations", "loc-1", "loc-1")
 
 
 def test_location_subscription_is_scoped_to_authorized_location() -> None:
@@ -422,6 +486,58 @@ def test_dining_events_are_delivered_only_to_assigned_staff() -> None:
     asyncio.run(run())
 
 
+def test_guest_order_events_token_only_subscribes_to_its_order(
+    session_factory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("JWT_SECRET", "test-secret-with-at-least-32-bytes-for-guest-events")
+    monkeypatch.setenv("JWT_ISSUER", "https://identity.example.test")
+    monkeypatch.setenv("JWT_AUDIENCE", "restaurant-api")
+    with session_factory.begin() as db:
+        db.add(
+            Order(
+                id="order-1",
+                guest_reference="private-guest-token",
+                location_id="loc-1",
+                items=[OrderItem(menu_item_id="item-1", item_name="Test item")],
+            )
+        )
+
+    app = create_app(
+        authorize_subscription=build_subscription_authorizer(session_factory),
+        event_runtime_enabled=False,
+    )
+
+    def override_get_db():
+        with session_factory() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as client:
+        path = "/api/v1/orders/order-1/tracking/events-token"
+        assert client.post(path).status_code == 403
+        response = client.post(path, headers={"X-Order-Access-Token": "private-guest-token"})
+        assert response.status_code == 200
+        token = response.json()["accessToken"]
+        assert client.get(
+            "/api/v1/staff/queue?locationId=loc-1",
+            headers={"Authorization": f"Bearer {token}"},
+        ).status_code == 401
+        with client.websocket_connect(f"/api/v1/events?token={token}") as websocket:
+            for kind, resource_id, expected in (
+                ("order", "order-2", "error"),
+                ("staff_queue", "loc-1", "error"),
+                ("order", "order-1", "subscribed"),
+            ):
+                websocket.send_json(
+                    {
+                        "type": "subscribe",
+                        "requestId": f"request-{resource_id}",
+                        "resource": {"kind": kind, "id": resource_id},
+                    }
+                )
+                assert websocket.receive_json()["type"] == expected
+
+
 def test_websocket_endpoint_authenticates_and_accepts_authorized_subscription(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -451,9 +567,10 @@ def test_websocket_endpoint_authenticates_and_accepts_authorized_subscription(
         return identity.subject == "customer-1" and resource_id == "order-1"
 
     app = create_app(authorize_subscription=authorize, event_runtime_enabled=False)
-    with TestClient(app) as client, client.websocket_connect(
-        f"/api/v1/events?token={token}"
-    ) as websocket:
+    with (
+        TestClient(app) as client,
+        client.websocket_connect(f"/api/v1/events?token={token}") as websocket,
+    ):
         websocket.send_json(
             {
                 "type": "subscribe",

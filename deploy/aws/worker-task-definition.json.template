@@ -18,7 +18,9 @@
         {"name": "LOG_LEVEL", "value": "${LOG_LEVEL}"},
         {"name": "JWT_ISSUER", "value": "${JWT_ISSUER}"},
         {"name": "JWT_AUDIENCE", "value": "${JWT_AUDIENCE}"},
-        {"name": "PAYMENT_PROVIDER", "value": "${PAYMENT_PROVIDER}"}
+        {"name": "PAYMENT_PROVIDER", "value": "${PAYMENT_PROVIDER}"},
+        {"name": "MESSAGING_WEBHOOK_URL", "value": "${MESSAGING_WEBHOOK_URL}"},
+        {"name": "MESSAGING_PUBLIC_API_BASE_URL", "value": "${MESSAGING_PUBLIC_API_BASE_URL}"}
       ],
       "secrets": [
         {"name": "DATABASE_URL", "valueFrom": "${APP_SECRET_ARN}:DATABASE_URL::"},

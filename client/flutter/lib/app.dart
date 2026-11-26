@@ -360,7 +360,6 @@ class _CustomerContent extends StatefulWidget {
 
 class _CustomerContentState extends State<_CustomerContent> {
   List<RestaurantLocation>? _locations;
-  Map<String, List<CustomerMenuItem>>? _menusByLocation;
   String? _error;
   bool _isLoading = true;
 
@@ -377,11 +376,13 @@ class _CustomerContentState extends State<_CustomerContent> {
     });
     try {
       final locations = await widget.apiClient.loadLocations();
+      if (!mounted) return;
       setState(() {
         _locations = locations;
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _error = e.toString();
         _isLoading = false;
@@ -389,19 +390,52 @@ class _CustomerContentState extends State<_CustomerContent> {
     }
   }
 
-  Future<void> _loadMenuForLocation(String locationId) async {
+  Future<void> _openLocation(RestaurantLocation selected) async {
+    if (_isLoading) return;
+    setState(() => _isLoading = true);
     try {
-      final menu = await widget.apiClient.loadMenu(locationId);
-      setState(() {
-        _menusByLocation ??= {};
-        _menusByLocation![locationId] = menu;
-      });
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Failed to load menu: $e')));
+      final locations = await widget.apiClient.loadLocations();
+      if (!mounted) return;
+      final location = locations
+          .where((item) => item.id == selected.id)
+          .firstOrNull;
+      if (location == null) {
+        setState(() {
+          _locations = locations;
+          _isLoading = false;
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('${selected.name} is no longer listed.')),
+        );
+        return;
       }
+
+      final menu = await widget.apiClient.loadMenu(location.id);
+      if (!mounted) return;
+      setState(() {
+        _locations = locations;
+        _isLoading = false;
+      });
+      final navigator = Navigator.of(context);
+      await navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => _CustomerOrderFlow(
+            apiClient: widget.apiClient,
+            diningApiClient: widget.diningApiClient,
+            accountApi: widget.accountSignedIn ? widget.accountApi : null,
+            location: location,
+            menu: menu,
+            onBackToLocations: () => navigator.pop(),
+          ),
+        ),
+      );
+      if (mounted) await _loadLocations();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Failed to load menu: $e')));
     }
   }
 
@@ -429,32 +463,10 @@ class _CustomerContentState extends State<_CustomerContent> {
       );
     }
 
-    final locations = _locations ?? [];
-    if (locations.isEmpty) {
-      return const Center(child: Text('No locations available'));
-    }
-
     return LocationSelectionScreen(
-      locations: locations,
-      onLocationSelected: (location) async {
-        final menus = _menusByLocation?[location.id];
-        if (menus == null) {
-          await _loadMenuForLocation(location.id);
-        }
-        if (!context.mounted) return;
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(
-            builder: (_) => _CustomerOrderFlow(
-              apiClient: widget.apiClient,
-              diningApiClient: widget.diningApiClient,
-              accountApi: widget.accountSignedIn ? widget.accountApi : null,
-              location: location,
-              menu: _menusByLocation?[location.id] ?? const [],
-              onBackToLocations: () => Navigator.of(context).pop(),
-            ),
-          ),
-        );
-      },
+      locations: _locations ?? const [],
+      onLocationSelected: _openLocation,
+      onRetry: _loadLocations,
     );
   }
 }
@@ -509,6 +521,7 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
 
   /// Current stage of the flow.
   late _OrderFlowStage _stage;
+  late RestaurantLocation _location;
 
   /// Order access after successful payment.
   PrivateOrderAccess? _orderAccess;
@@ -526,6 +539,7 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
   void initState() {
     super.initState();
     _stage = _OrderFlowStage.browsing;
+    _location = widget.location;
   }
 
   Future<void> _addToCart(CustomerMenuItem item) async {
@@ -570,15 +584,64 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
     });
   }
 
+  Future<bool> _confirmCurrentTruckPosition() async {
+    final locations = await widget.apiClient.loadLocations();
+    if (!mounted) return false;
+    final current = locations
+        .where((item) => item.id == _location.id)
+        .firstOrNull;
+    final position = current?.coordinates;
+    if (current == null || !current.canAcceptOrders || position == null) {
+      setState(() {
+        _submitError =
+            '${_location.name} is currently unavailable for pickup. '
+            'Go back to choose another location.';
+      });
+      return false;
+    }
+
+    final previous = _location.coordinates;
+    if (position.latitude == previous?.latitude &&
+        position.longitude == previous?.longitude) {
+      return true;
+    }
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Pickup location changed'),
+        content: Text(
+          '${current.name} is open at '
+          '${position.latitude.toStringAsFixed(4)}, '
+          '${position.longitude.toStringAsFixed(4)}.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('Back to checkout'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('Use updated location'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return false;
+    setState(() => _location = current);
+    return true;
+  }
+
   Future<void> _submitOrder({
     required String fulfillmentMethod,
     String? deliveryAddress,
     double? deliveryLatitude,
     double? deliveryLongitude,
     DateTime? requestedFulfillmentAt,
-    required Set<String> notificationChannels,
+    String? notificationEmail,
+    String? notificationPhone,
   }) async {
-    if (_cart.isEmpty) return;
+    if (_cart.isEmpty || _isSubmitting) return;
 
     setState(() {
       _isSubmitting = true;
@@ -586,12 +649,18 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
     });
 
     try {
+      if (_location.type == RestaurantLocationType.foodTruck &&
+          !await _confirmCurrentTruckPosition()) {
+        if (mounted) setState(() => _isSubmitting = false);
+        return;
+      }
+      if (!mounted) return;
       final items = [for (final line in _cart) line.toJson()];
       final idempotencyKey =
           'checkout-${DateTime.now().microsecondsSinceEpoch}';
 
       final hostedPaymentData = await widget.apiClient.submitOrder(
-        locationId: widget.location.id,
+        locationId: _location.id,
         fulfillmentMethod: fulfillmentMethod,
         items: items,
         idempotencyKey: idempotencyKey,
@@ -599,6 +668,8 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
         deliveryLatitude: deliveryLatitude,
         deliveryLongitude: deliveryLongitude,
         requestedFulfillmentAt: requestedFulfillmentAt,
+        notificationEmail: notificationEmail,
+        notificationPhone: notificationPhone,
       );
 
       if (!mounted) return;
@@ -623,14 +694,6 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
           _isSubmitting = false;
         });
         return;
-      }
-
-      if (notificationChannels.isNotEmpty) {
-        await widget.apiClient.updateOrderNotifications(
-          orderId: access.orderId,
-          trackingAccessToken: access.trackingAccessToken,
-          channels: notificationChannels,
-        );
       }
 
       setState(() {
@@ -659,7 +722,7 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
   Widget build(BuildContext context) {
     return switch (_stage) {
       _OrderFlowStage.browsing => _MenuBrowsingStage(
-        location: widget.location,
+        location: _location,
         menu: widget.menu,
         cart: _cart,
         onAddItem: _addToCart,
@@ -679,7 +742,7 @@ class _CustomerOrderFlowState extends State<_CustomerOrderFlow> {
         onBack: widget.onBackToLocations,
       ),
       _OrderFlowStage.checkout => _CheckoutStage(
-        location: widget.location,
+        location: _location,
         cart: _cart,
         onBack: _backToBrowsing,
         onRemove: (line) => setState(() {
@@ -925,7 +988,8 @@ class _CheckoutStage extends StatefulWidget {
     double? deliveryLatitude,
     double? deliveryLongitude,
     DateTime? requestedFulfillmentAt,
-    required Set<String> notificationChannels,
+    String? notificationEmail,
+    String? notificationPhone,
   })
   onSubmitOrder;
   final bool isSubmitting;
@@ -940,6 +1004,8 @@ class _CheckoutStageState extends State<_CheckoutStage> {
   final _deliveryAddressController = TextEditingController();
   final _deliveryLatitudeController = TextEditingController();
   final _deliveryLongitudeController = TextEditingController();
+  final _notificationEmailController = TextEditingController();
+  final _notificationPhoneController = TextEditingController();
   late final List<DateTime> _scheduleSlots;
   DateTime? _requestedFulfillmentAt;
   bool _scheduleEnabled = false;
@@ -968,6 +1034,8 @@ class _CheckoutStageState extends State<_CheckoutStage> {
     _deliveryAddressController.dispose();
     _deliveryLatitudeController.dispose();
     _deliveryLongitudeController.dispose();
+    _notificationEmailController.dispose();
+    _notificationPhoneController.dispose();
     super.dispose();
   }
 
@@ -996,6 +1064,25 @@ class _CheckoutStageState extends State<_CheckoutStage> {
         return;
       }
     }
+    final email = _notificationChannels.contains('email')
+        ? _notificationEmailController.text.trim()
+        : null;
+    final phone = _notificationChannels.contains('text')
+        ? _notificationPhoneController.text.replaceAll(RegExp(r'[ ()-]'), '')
+        : null;
+    if (email != null &&
+        !RegExp(r'^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$').hasMatch(email)) {
+      setState(
+        () => _validationMessage = 'Enter an email address for order updates.',
+      );
+      return;
+    }
+    if (phone != null && !RegExp(r'^\+[1-9][0-9]{7,14}$').hasMatch(phone)) {
+      setState(
+        () => _validationMessage = 'Enter a phone number with country code.',
+      );
+      return;
+    }
     setState(() => _validationMessage = null);
     widget.onSubmitOrder(
       fulfillmentMethod: _fulfillmentMethod,
@@ -1005,7 +1092,8 @@ class _CheckoutStageState extends State<_CheckoutStage> {
       deliveryLatitude: latitude,
       deliveryLongitude: longitude,
       requestedFulfillmentAt: _requestedFulfillmentAt,
-      notificationChannels: Set.unmodifiable(_notificationChannels),
+      notificationEmail: email,
+      notificationPhone: phone,
     );
   }
 
@@ -1232,6 +1320,17 @@ class _CheckoutStageState extends State<_CheckoutStage> {
                   title: const Text('Email updates'),
                   controlAffinity: ListTileControlAffinity.leading,
                 ),
+                if (_notificationChannels.contains('email'))
+                  TextField(
+                    key: const Key('order-notification-email'),
+                    controller: _notificationEmailController,
+                    enabled: !widget.isSubmitting,
+                    keyboardType: TextInputType.emailAddress,
+                    autofillHints: const [AutofillHints.email],
+                    decoration: const InputDecoration(
+                      labelText: 'Email address',
+                    ),
+                  ),
                 CheckboxListTile(
                   value: _notificationChannels.contains('text'),
                   onChanged: widget.isSubmitting
@@ -1244,6 +1343,21 @@ class _CheckoutStageState extends State<_CheckoutStage> {
                   title: const Text('Text updates'),
                   controlAffinity: ListTileControlAffinity.leading,
                 ),
+                if (_notificationChannels.contains('text'))
+                  TextField(
+                    key: const Key('order-notification-phone'),
+                    controller: _notificationPhoneController,
+                    enabled: !widget.isSubmitting,
+                    keyboardType: TextInputType.phone,
+                    autofillHints: const [AutofillHints.telephoneNumber],
+                    decoration: const InputDecoration(
+                      labelText: 'Phone with country code',
+                    ),
+                  ),
+                if (_notificationChannels.isNotEmpty)
+                  const Text(
+                    'After payment, open the confirmation link sent to each selected contact.',
+                  ),
                 if (_validationMessage != null) ...[
                   const SizedBox(height: 12),
                   Text(
@@ -1376,19 +1490,23 @@ class _PaymentProcessingStageState extends State<_PaymentProcessingStage> {
     }
   }
 
-  Future<void> _checkPaymentOutcome() async {
+  Future<void> _checkPaymentOutcome({bool simulate = false}) async {
+    if (_isChecking) return;
     setState(() => _isChecking = true);
     try {
-      final payment = await widget.apiClient.fetchPaymentOutcome(
-        orderId: widget.orderAccess.orderId,
-        trackingAccessToken: widget.orderAccess.trackingAccessToken,
-      );
+      final payment = simulate
+          ? await widget.apiClient.completeTestPayment(widget.orderAccess)
+          : await widget.apiClient.fetchPaymentOutcome(
+              orderId: widget.orderAccess.orderId,
+              trackingAccessToken: widget.orderAccess.trackingAccessToken,
+            );
       if (!mounted) return;
       setState(() {
         _payment = HostedPaymentViewData(
           orderId: payment.orderId,
           state: payment.state,
           redirectUri: payment.redirectUri ?? _payment.redirectUri,
+          localTestCheckout: payment.localTestCheckout,
           detail: payment.detail,
           trackingAccessToken: widget.orderAccess.trackingAccessToken,
         );
@@ -1467,11 +1585,15 @@ class _PaymentProcessingStageState extends State<_PaymentProcessingStage> {
           rewardSummary: _rewardSummary,
           onApplyReward:
               widget.accountApi != null &&
+                  _payment.redirectUri == null &&
                   _payment.state == HostedPaymentState.requiresAction
               ? _applyReward
               : null,
           onOpenHostedCheckout: _openHostedCheckout,
-          onCheckOrderStatus: _isChecking ? null : _checkPaymentOutcome,
+          onCompleteTestPayment: _isChecking
+              ? null
+              : () => _checkPaymentOutcome(simulate: true),
+          onCheckOrderStatus: _isChecking ? null : () => _checkPaymentOutcome(),
           onRetryPayment: _payment.redirectUri == null
               ? null
               : () => _openHostedCheckout(_payment.redirectUri!),

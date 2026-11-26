@@ -21,7 +21,17 @@ class LocationSelectionScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Choose a location')),
+      appBar: AppBar(
+        title: const Text('Choose a location'),
+        actions: [
+          if (onRetry != null)
+            IconButton(
+              tooltip: 'Refresh locations',
+              onPressed: isLoading ? null : onRetry,
+              icon: const Icon(Icons.refresh),
+            ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -60,33 +70,32 @@ class LocationSelectionScreen extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final columns = constraints.maxWidth >= 760 ? 2 : 1;
-        return CustomScrollView(
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.only(bottom: 18),
-                child: Text(
-                  'Choose a restaurant or food truck to browse its menu. '
-                  'Current ordering availability is shown for each location.',
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
+        const spacing = 14.0;
+        final cardWidth =
+            (constraints.maxWidth - spacing * (columns - 1)) / columns;
+        return ListView(
+          children: [
+            Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: Text(
+                'Choose a restaurant or food truck to browse its menu. '
+                'Current ordering availability is shown for each location.',
+                style: Theme.of(context).textTheme.bodyLarge,
               ),
             ),
-            SliverGrid.builder(
-              itemCount: locations.length,
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisSpacing: 14,
-                crossAxisSpacing: 14,
-                mainAxisExtent: 210,
-              ),
-              itemBuilder: (context, index) {
-                final location = locations[index];
-                return _LocationCard(
-                  location: location,
-                  onPressed: () => onLocationSelected(location),
-                );
-              },
+            Wrap(
+              spacing: spacing,
+              runSpacing: spacing,
+              children: [
+                for (final location in locations)
+                  SizedBox(
+                    width: cardWidth,
+                    child: _LocationCard(
+                      location: location,
+                      onPressed: () => onLocationSelected(location),
+                    ),
+                  ),
+              ],
             ),
           ],
         );
@@ -112,6 +121,7 @@ class _LocationCard extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(18),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
@@ -133,7 +143,7 @@ class _LocationCard extends StatelessWidget {
               ),
               const SizedBox(height: 10),
               Text(location.type.label),
-              const Spacer(),
+              const SizedBox(height: 12),
               if (location.locationStale) ...[
                 Row(
                   children: [
@@ -151,7 +161,7 @@ class _LocationCard extends StatelessWidget {
               if (location.type == RestaurantLocationType.foodTruck &&
                   location.coordinates != null) ...[
                 Text(
-                  'Current position: '
+                  '${location.locationStale ? 'Last reported position' : 'Current position'}: '
                   '${location.coordinates!.latitude.toStringAsFixed(4)}, '
                   '${location.coordinates!.longitude.toStringAsFixed(4)}',
                   style: Theme.of(context).textTheme.bodySmall,
@@ -174,13 +184,14 @@ class _LocationCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 8),
-                  Text(
-                    location.locationStale
-                        ? 'Ordering unavailable'
-                        : location.serviceAvailability.label,
-                    style: Theme.of(context).textTheme.labelLarge,
+                  Expanded(
+                    child: Text(
+                      location.locationStale
+                          ? 'Ordering unavailable'
+                          : location.serviceAvailability.label,
+                      style: Theme.of(context).textTheme.labelLarge,
+                    ),
                   ),
-                  const Spacer(),
                   const Icon(Icons.chevron_right),
                 ],
               ),

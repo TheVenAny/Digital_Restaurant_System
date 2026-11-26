@@ -19,12 +19,14 @@ from app.domain.orders.models import (
     OrderItem,
     Payment,
 )
+from app.events.models import EventRecord, OutboxRecord
 from app.main import create_app
 from app.services.meal_tracking import (
     serialize_meal_prep,
     start_meal_prep_tracking,
     step_durations_for_menu_item,
 )
+from app.workers.scheduled_orders import process_due_order_jobs
 
 GUEST_TOKEN = "guest-tracking-token-456"
 
@@ -46,7 +48,9 @@ def session_factory() -> Iterator[sessionmaker[Session]]:
 
 
 @pytest.fixture
-def client(session_factory: sessionmaker[Session]) -> Iterator[TestClient]:
+def client(session_factory: sessionmaker[Session], monkeypatch: pytest.MonkeyPatch) -> Iterator[TestClient]:
+    monkeypatch.setenv("APP_ENV", "test")
+    monkeypatch.setenv("LOCAL_TEST_CHECKOUT", "true")
     app = create_app(event_runtime_enabled=False)
 
     def override_get_db() -> Iterator[Session]:
@@ -85,6 +89,45 @@ def _build_order(order_id: str = "ord_meal_1") -> Order:
             ),
         ],
     )
+
+
+def test_due_scheduled_order_starts_preparation_and_emits_one_event(
+    session_factory: sessionmaker[Session],
+) -> None:
+    now = utcnow()
+    past = now - timedelta(minutes=5)
+    with session_factory.begin() as db:
+        due = _build_order("ord_due")
+        future = _build_order("ord_future")
+        asap = _build_order("ord_asap")
+        unpaid = _build_order("ord_unpaid")
+        for order in (due, future, asap):
+            order.status = "accepted"
+            order.confirmed_fulfillment_at = past
+        due.requested_fulfillment_at = past
+        future.requested_fulfillment_at = now + timedelta(minutes=5)
+        unpaid.requested_fulfillment_at = past
+        db.add_all((due, future, asap, unpaid))
+
+    with session_factory.begin() as db:
+        assert process_due_order_jobs(db, now=now) == ["ord_due"]
+
+    with session_factory.begin() as db:
+        assert process_due_order_jobs(db, now=now + timedelta(seconds=30)) == []
+        due = db.get_one(Order, "ord_due")
+        assert due.status == "preparing"
+        assert all(len(item.prep_steps) == len(MEAL_PREP_STEPS) for item in due.items)
+        update, = due.status_updates
+        assert (update.previous_status, update.new_status) == ("accepted", "preparing")
+        assert update.customer_visible
+        assert db.get_one(Order, "ord_future").status == "accepted"
+        assert db.get_one(Order, "ord_asap").status == "accepted"
+        assert db.get_one(Order, "ord_unpaid").status == "pending_payment"
+        event = db.scalars(select(EventRecord)).one()
+        assert event.event_type == "order.status_changed"
+        assert event.resource_id == due.id
+        assert event.payload["data"]["status"] == "preparing"
+        assert db.scalars(select(OutboxRecord)).one().event_id == event.event_id
 
 
 def test_step_durations_are_deterministic_and_unique_per_meal() -> None:

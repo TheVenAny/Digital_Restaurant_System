@@ -8,6 +8,16 @@ import signal
 import sys
 from typing import Sequence
 
+from fastapi import HTTPException
+from sqlalchemy import create_engine
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import sessionmaker
+
+from app.auth.jwt import JwtSettings
+from app.integrations.messaging.webhook import WebhookMessagingAdapter
+from app.workers.notifications import process_order_notification_jobs, validate_messaging_endpoint
+from app.workers.scheduled_orders import process_due_order_jobs
+
 __all__ = ["main", "run_worker"]
 
 
@@ -75,22 +85,64 @@ async def run_worker(
         },
     )
 
+    messaging_url = os.getenv("MESSAGING_WEBHOOK_URL", "").strip()
+    public_api_base = ""
+    adapter = None
+    if messaging_url:
+        try:
+            JwtSettings.from_environment()
+            endpoint = validate_messaging_endpoint(messaging_url, app_env=app_env)
+            public_api_base = validate_messaging_endpoint(
+                os.getenv("MESSAGING_PUBLIC_API_BASE_URL", "").strip(), app_env=app_env
+            )
+            adapter = WebhookMessagingAdapter(endpoint, token=os.getenv("MESSAGING_API_KEY", ""))
+        except ValueError as exc:
+            logger.error("order notifications disabled: %s", exc)
+        except HTTPException:
+            logger.error("order notifications disabled: authentication settings are missing")
+
+    engine = create_engine(database_url, pool_pre_ping=True, hide_parameters=True)
+    session_factory = sessionmaker(engine, autoflush=False)
+    loop = asyncio.get_running_loop()
     stop = asyncio.Event()
 
-    def _request_stop() -> None:
-        stop.set()
+    def _request_stop(_signum: int, _frame: object) -> None:
+        loop.call_soon_threadsafe(stop.set)
+
+    def _process_scheduled_orders() -> int:
+        with session_factory.begin() as db:
+            return len(process_due_order_jobs(db))
 
     for sig in (signal.SIGINT, signal.SIGTERM):
         try:
-            signal.signal(sig, lambda _signum, _frame: _request_stop())
+            signal.signal(sig, _request_stop)
         except (AttributeError, ValueError):
             continue
 
-    while not stop.is_set():
-        try:
-            await asyncio.wait_for(stop.wait(), timeout=max(interval_seconds, 1))
-        except TimeoutError:
-            continue
+    try:
+        while not stop.is_set():
+            try:
+                processed = await asyncio.to_thread(_process_scheduled_orders)
+                if processed:
+                    logger.info("processed %d scheduled order(s)", processed)
+            except SQLAlchemyError:
+                logger.exception("scheduled order processing failed; retrying on the next poll")
+            if adapter is not None:
+                try:
+                    sent = await asyncio.to_thread(
+                        process_order_notification_jobs, session_factory, adapter,
+                        public_api_base=public_api_base,
+                    )
+                    if sent:
+                        logger.info("sent %d order notification(s)", sent)
+                except SQLAlchemyError:
+                    logger.exception("order notification processing failed; retrying on the next poll")
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=max(interval_seconds, 1))
+            except TimeoutError:
+                continue
+    finally:
+        engine.dispose()
 
     logger.info("worker shutting down")
 

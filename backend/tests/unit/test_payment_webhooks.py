@@ -3,8 +3,10 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import sys
 import time
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,9 +17,11 @@ from sqlalchemy.pool import StaticPool
 
 from app.db.base import Base
 from app.db.session import get_db
+from app.domain.locations import Location
+from app.domain.menu import MenuItem, MenuItemLocation
 from app.domain.orders.models import Order, OrderItem, OrderStatusUpdate, Payment
 from app.domain.orders.webhooks import ProcessedPaymentWebhook
-from app.integrations.payments import StripeHostedCheckoutGateway
+from app.integrations.payments import HostedCheckoutSession, StripeHostedCheckoutGateway
 from app.main import create_app
 
 WEBHOOK_SECRET = "test-webhook-secret"
@@ -138,6 +142,85 @@ def _post_event(
             "stripe-signature": signature or generated_signature,
         },
     )
+
+
+def test_checkout_sdk_response_metadata_need_not_be_a_mapping(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def create(**params: Any) -> SimpleNamespace:
+        assert params["metadata"]["order_id"] == "ord_123"
+        return SimpleNamespace(
+            id="cs_test_123",
+            url="https://checkout.stripe.com/c/pay/cs_test_123",
+            livemode=False,
+            payment_status="unpaid",
+            metadata=object(),
+        )
+
+    stripe = SimpleNamespace(checkout=SimpleNamespace(Session=SimpleNamespace(create=create)))
+    monkeypatch.setitem(sys.modules, "stripe", stripe)
+    gateway = StripeHostedCheckoutGateway(api_key="sk_test_fixture")
+    session = gateway.create_checkout_session(order_id="ord_123", amount_minor=2500)
+
+    assert session.provider_reference == "cs_test_123"
+    assert session.provider_metadata["order_id"] == "ord_123"
+
+
+def test_pickup_uses_sandbox_session_and_confirms_after_signed_webhook(
+    webhook_client: TestClient,
+    session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("APP_ENV", "development")
+    monkeypatch.setenv("STRIPE_SANDBOX_SECRET_KEY", "sk_test_fixture")
+    monkeypatch.setenv("STRIPE_WEBHOOK_SECRET", "whsec_fixture")
+    monkeypatch.delenv("PAYMENT_WEBHOOK_SECRET", raising=False)
+
+    def create_session(self, **params: Any) -> HostedCheckoutSession:
+        assert params["amount_minor"] == 2500
+        assert params["currency"] == "USD"
+        return HostedCheckoutSession(
+            provider="stripe",
+            provider_reference="cs_test_123",
+            checkout_url="https://checkout.stripe.com/c/pay/cs_test_123",
+        )
+
+    monkeypatch.setattr(StripeHostedCheckoutGateway, "create_checkout_session", create_session)
+    with session_factory.begin() as db:
+        db.add_all([
+            Location(id="loc_1", name="Restaurant", type="restaurant",
+                     service_availability="open", service_modes=["pickup"]),
+            MenuItem(id="item_1", name="Meal", price_minor=2500, currency="USD"),
+        ])
+        db.flush()
+        db.add(MenuItemLocation(location_id="loc_1", menu_item_id="item_1", available=True))
+
+    response = webhook_client.post(
+        "/api/v1/orders",
+        json={
+            "locationId": "loc_1",
+            "fulfillmentMethod": "pickup",
+            "items": [{"menuItemId": "item_1", "unitPriceMinor": 2500}],
+        },
+        headers={"Idempotency-Key": "sandbox-checkout-test"},
+    )
+    assert response.status_code == 201, response.text
+    order = response.json()
+    assert order["paymentStatus"] == "requires_action"
+    assert order["paymentAction"]["redirectUrl"].startswith("https://checkout.stripe.com/")
+
+    event = _event()
+    event["data"]["object"]["metadata"]["order_id"] = order["id"]
+    payload, signature = _signed_payload(event, secret="whsec_fixture")
+    webhook = webhook_client.post(
+        "/api/v1/webhooks/payments/stripe",
+        content=payload,
+        headers={"Stripe-Signature": signature},
+    )
+    assert webhook.status_code == 204, webhook.text
+    confirmed = webhook_client.get(f"/api/v1/orders/{order['id']}").json()
+    assert confirmed["paymentStatus"] == "paid"
+    assert confirmed["status"] == "accepted"
 
 
 def test_paid_webhook_authenticates_and_accepts_order(

@@ -75,6 +75,11 @@ https://api.example.com/api/v1/webhooks/payments/stripe
 
 Use the exact webhook path exposed in `/openapi.json` if the provider route changes.
 
+For order emails and texts, set `MESSAGING_WEBHOOK_URL` to the HTTPS messaging gateway and
+`MESSAGING_PUBLIC_API_BASE_URL` to the public API URL including `/api/v1`. The worker uses
+`MESSAGING_API_KEY` from the application secret. The gateway must support the idempotency protocol
+in the [quickstart](../../specs/001-restaurant-digital-platform/quickstart.md#test-optional-email-and-text-updates).
+
 ## 3. Build and publish the backend
 
 Run tests before producing the release image. From the repository root:

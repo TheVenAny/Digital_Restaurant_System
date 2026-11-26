@@ -25,7 +25,7 @@ final class ManagerManagementApi implements ManagerOperationsGateway {
   Future<List<ManagedMenuItem>> loadMenu(String locationId) {
     return _translateAccess(() async {
       final response = await _client.get<List<ManagedMenuItem>>(
-        '/locations/${Uri.encodeComponent(locationId)}/menu',
+        '/manager/locations/${Uri.encodeComponent(locationId)}/menu',
         decode: (json) => _decodeList(json, _decodeMenuItem),
       );
       return response.data;

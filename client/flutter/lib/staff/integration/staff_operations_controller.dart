@@ -15,8 +15,10 @@ final class StaffOperationsController extends ChangeNotifier {
     required StaffOperationsGateway gateway,
     required LiveEventClient liveClient,
     required this.locationId,
+    OperationalRefreshTarget? refreshTarget,
     IdempotencyKeyProvider? idempotencyKeyProvider,
   }) : _gateway = gateway,
+       _refreshTarget = refreshTarget,
        _idempotencyKeyProvider =
            idempotencyKeyProvider ?? _defaultIdempotencyKey {
     _live = OperationalLiveSession(
@@ -28,6 +30,7 @@ final class StaffOperationsController extends ChangeNotifier {
   }
 
   final StaffOperationsGateway _gateway;
+  final OperationalRefreshTarget? _refreshTarget;
   final IdempotencyKeyProvider _idempotencyKeyProvider;
   final String locationId;
   late final OperationalLiveSession _live;
@@ -36,40 +39,53 @@ final class StaffOperationsController extends ChangeNotifier {
   List<StaffServiceRequest> _serviceRequests = const [];
   bool _isLoading = false;
   bool _accessDenied = false;
+  bool _disposed = false;
   String? _errorMessage;
+  String? _serviceRequestsErrorMessage;
 
   List<StaffQueueOrder> get orders => _orders;
   List<StaffServiceRequest> get serviceRequests => _serviceRequests;
   bool get isLoading => _isLoading;
   bool get accessDenied => _accessDenied;
   String? get errorMessage => _errorMessage;
+  String? get serviceRequestsErrorMessage =>
+      _accessDenied ? _errorMessage : _serviceRequestsErrorMessage;
 
   Future<void> initialize() async {
-    await refreshAll();
-    if (!_accessDenied) await _live.start(locationId);
+    final target = _refreshTarget;
+    if (target == null) {
+      await refreshAll();
+    } else {
+      await _refreshFromLiveEvent(target);
+    }
+    if (!_accessDenied && !_disposed) await _live.start(locationId);
   }
 
   Future<void> refreshAll() async {
     await _run(() async {
-      final results = await Future.wait<Object>([
-        _gateway.getStaffQueue(locationId),
-        _gateway.getServiceRequests(locationId),
-      ]);
-      _orders = results[0] as List<StaffQueueOrder>;
-      _serviceRequests = results[1] as List<StaffServiceRequest>;
+      await Future.wait<void>([_loadQueue(), _loadServiceRequests()]);
     });
   }
 
-  Future<void> refreshQueue() async {
-    await _run(() async {
-      _orders = await _gateway.getStaffQueue(locationId);
-    });
+  Future<void> refreshQueue() => _run(_loadQueue);
+
+  Future<void> _loadQueue() async {
+    _orders = await _gateway.getStaffQueue(locationId);
   }
 
   Future<void> refreshServiceRequests() async {
-    await _run(() async {
+    await _run(_loadServiceRequests, serviceRequests: true);
+  }
+
+  Future<void> _loadServiceRequests() async {
+    _serviceRequestsErrorMessage = null;
+    try {
       _serviceRequests = await _gateway.getServiceRequests(locationId);
-    });
+    } on OperationalAccessDeniedException {
+      rethrow;
+    } on Object catch (error) {
+      _serviceRequestsErrorMessage = error.toString();
+    }
   }
 
   Future<void> updateOrderStatus(
@@ -102,11 +118,12 @@ final class StaffOperationsController extends ChangeNotifier {
   Future<void> updateServiceRequest(StaffServiceRequestUpdate update) async {
     await _run(() async {
       await _gateway.updateServiceRequest(update);
-      _serviceRequests = await _gateway.getServiceRequests(locationId);
-    });
+      await _loadServiceRequests();
+    }, serviceRequests: true);
   }
 
   Future<void> _refreshFromLiveEvent(OperationalRefreshTarget target) async {
+    if (_refreshTarget != null && _refreshTarget != target) return;
     switch (target) {
       case OperationalRefreshTarget.staffQueue:
         await refreshQueue();
@@ -117,9 +134,17 @@ final class StaffOperationsController extends ChangeNotifier {
     }
   }
 
-  Future<void> _run(Future<void> Function() action) async {
+  Future<void> _run(
+    Future<void> Function() action, {
+    bool serviceRequests = false,
+  }) async {
+    if (_disposed) return;
     _isLoading = true;
-    _errorMessage = null;
+    if (serviceRequests) {
+      _serviceRequestsErrorMessage = null;
+    } else {
+      _errorMessage = null;
+    }
     notifyListeners();
     try {
       await action();
@@ -127,10 +152,14 @@ final class StaffOperationsController extends ChangeNotifier {
     } on OperationalAccessDeniedException catch (error) {
       _denyAccess(error.message);
     } on Object catch (error) {
-      _errorMessage = error.toString();
+      if (serviceRequests) {
+        _serviceRequestsErrorMessage = error.toString();
+      } else {
+        _errorMessage = error.toString();
+      }
     } finally {
       _isLoading = false;
-      notifyListeners();
+      if (!_disposed) notifyListeners();
     }
   }
 
@@ -153,6 +182,7 @@ final class StaffOperationsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     unawaited(_live.dispose());
     super.dispose();
   }

@@ -48,7 +48,7 @@ class StaffOrderQueueScreen extends StatelessWidget {
             if (errorMessage case final message?)
               _QueueError(message: message, onRetry: onRefresh),
             Expanded(
-              child: orders.isEmpty && !isLoading
+              child: orders.isEmpty && !isLoading && errorMessage == null
                   ? const _EmptyQueue()
                   : RefreshIndicator(
                       onRefresh: () async => onRefresh(),

@@ -190,7 +190,7 @@ async def update_staff_order_status(
     identity: AuthIdentity = Depends(get_current_identity),
     db: Session = Depends(get_db),
 ) -> dict[str, object]:
-    order = db.get(Order, orderId)
+    order = db.get(Order, orderId, with_for_update=True)
     if order is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

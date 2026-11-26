@@ -19,6 +19,44 @@ From the repository root, start the API, PostgreSQL, Redis, and client dependenc
 docker compose -f deploy/docker/compose.yaml up --build
 ```
 
+For a new acceptance-test database, apply migrations and seed the fixture once from a second
+terminal. The fixture creates one restaurant and two food trucks with location-specific menu and
+inventory data. Do not rerun the seed command against an already seeded database.
+
+```sh
+docker compose -f deploy/docker/compose.yaml run --rm api \
+  alembic -c migrations/alembic.ini upgrade head
+docker compose -f deploy/docker/compose.yaml run --rm api \
+  python -m app.seed_data
+```
+
+The seed also creates a local-only manager account with access to all three locations. Generate
+an eight-hour token for the manager entry screen with the same Compose environment:
+
+```sh
+docker compose --env-file deploy/docker/.env.example -f deploy/docker/compose.yaml run --rm api \
+  python -m app.dev_token
+```
+
+Copy the printed token into the Manager workspace, then use `downtown-restaurant`, `main-truck`,
+or `riverfront-truck` as the location identifier. The token command refuses to run when
+`APP_ENV=production`; the example secret is strictly for local acceptance testing.
+
+For a food-truck pickup test, open **Truck position** in the Manager workspace for that truck.
+Confirm its fixture coordinates and set its service availability to **Open**. A truck's last
+position expires after 15 minutes. The customer location picker has a **Refresh locations**
+button to reload the status after a manager saves a position. The existing database can be reused.
+
+For the optional Customer account acceptance screens, provision the idempotent local customer and
+generate its separate eight-hour token:
+
+```sh
+docker compose --env-file deploy/docker/.env.example -f deploy/docker/compose.yaml run --rm api \
+  python -m app.acceptance_customer
+docker compose --env-file deploy/docker/.env.example -f deploy/docker/compose.yaml run --rm api \
+  python -m app.dev_token --identity customer
+```
+
 In a second terminal, run the backend suite and Flutter client tests:
 
 ```sh
@@ -64,7 +102,7 @@ Expected baseline: API health check succeeds, database migrations complete, test
 
 ## End-to-End Scenarios
 
-1. **Pickup order and tracking**: Select an open restaurant or truck; add an available item and valid options; submit with the payment sandbox. Verify the displayed total, fulfillment location, estimate, accepted status, and visible order tracker. Select email or text updates and verify a status update reaches the selected channel. Advance the order as authorized staff and verify the customer sees each change within one minute.
+1. **Pickup order and tracking**: Select an open restaurant or truck; add an available item and valid options; submit with the payment sandbox. Verify the displayed total, fulfillment location, estimate, accepted status, and visible order tracker. Select email or text updates and confirm the destination using the link delivered after payment. Advance the order as authorized staff and verify the customer sees the tracker change within one minute and receives the update on each confirmed channel.
 2. **Cross-platform customer flow**: Complete the same browse, customization, checkout, and order-tracking flow in a browser and on an iOS/Android mobile build. Verify behavior and order state remain consistent across clients.
 3. **Retry safety and payment failure**: Submit the same checkout twice using the same idempotency key. Verify one order/payment attempt is created. Simulate a declined or delayed provider result; verify the order is not shown as paid/accepted and the customer receives a recoverable outcome.
 4. **Truck status**: Update a truck's service status and coordinates as authorized staff. Verify the customer sees the update; advance the test clock beyond 15 minutes without another location report and verify the location is labeled stale and not presented as confirmed for a new order.
@@ -77,7 +115,63 @@ Expected baseline: API health check succeeds, database migrations complete, test
 
 For measurable acceptance, repeat the matching scenarios in the feature spec and record the timed completion, status propagation, and staff request visibility results against the stated thresholds.
 
+## Test optional email and text updates
+
+Run the database migrations, then configure the worker with the following values using the
+same Compose environment as the API.
+
+- `MESSAGING_WEBHOOK_URL` is the gateway's POST endpoint. Use an email/SMS test sink for local checks.
+- `MESSAGING_PUBLIC_API_BASE_URL` is the customer's reachable API base including `/api/v1`.
+  For Chrome on the default local stack, use `http://localhost:8000/api/v1`.
+- `MESSAGING_API_KEY` is the gateway's bearer credential, when required. Keep it in the local
+  environment or deployed secret store.
+
+The worker posts JSON with `channel` (`email` or `text`), `destination`, `subject`, and `body`.
+The gateway must durably deduplicate `Idempotency-Key` and return a successful 2xx on replay
+of a message it already accepted. It can return a provider reference in `X-Message-Id`.
+Timeouts, HTTP 408 and 429, and server errors are retried with the same key. Deployed URLs use
+HTTPS. With the gateway unconfigured, messages remain queued and the tracker is available.
+
+In checkout, choose a channel and enter a test destination, then complete the sandbox payment.
+Open the confirmation link received on that channel within 24 hours and click **Confirm**.
+Check that the current order status arrives, then advance it in the Staff workspace and check
+the next message. With both channels selected, confirm each destination independently.
+
 ## Record Measured Outcomes (SC-001–SC-007)
+
+For a local pickup rehearsal, start the development Compose stack with
+`--env-file deploy/docker/.env.example` to enable `LOCAL_TEST_CHECKOUT`. Create a new
+pickup order and choose **Complete test payment**, then wait for **Payment confirmed**.
+This exercises the simulated payment and order acceptance flow without a card or
+provider account. The SC-001 run below uses a configured payment-provider sandbox.
+
+### Stripe sandbox pickup checkout on Chrome
+
+1. Create or open a [Stripe sandbox](https://dashboard.stripe.com/sandboxes). Install the
+   [Stripe CLI](https://docs.stripe.com/cli/install) and sign in with `stripe login`.
+2. Run the listener below and leave it open. Use the webhook signing secret printed by this
+   listener and the secret API key from the same sandbox.
+
+   ```sh
+   stripe listen --events checkout.session.completed,checkout.session.async_payment_succeeded,checkout.session.async_payment_failed,checkout.session.expired --forward-to http://127.0.0.1:8000/api/v1/webhooks/payments/stripe
+   ```
+
+3. From the repo root, copy `deploy/docker/.env.example` to `deploy/docker/.env` if it
+   does not exist. Edit the ignored `.env` locally. Set
+   `STRIPE_SANDBOX_SECRET_KEY` to the sandbox key starting with `sk_test_`,
+   `STRIPE_WEBHOOK_SECRET` to the listener secret starting with `whsec_`, and
+   `LOCAL_TEST_CHECKOUT=false`. Restart the existing acceptance API.
+
+   ```sh
+   docker compose -p drs-t064-review --env-file deploy/docker/.env -f deploy/docker/compose.yaml up -d --build api
+   ```
+
+4. In Flutter, start a **new** guest pickup order, select **Open secure payment**, and use
+   a [Stripe test card](https://docs.stripe.com/testing#cards), such as
+   `4242 4242 4242 4242` with a future expiry and any three-digit CVC. After Stripe
+   finishes, return to the Flutter tab and click **I completed payment — check status**.
+   The test is confirmed when Flutter displays **Payment confirmed** and the Stripe
+   listener shows HTTP 204 for `checkout.session.completed`.
 
 Use [sc-results.md](./sc-results.md) to capture the measurements required by the feature spec.
 

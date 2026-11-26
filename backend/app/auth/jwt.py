@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from typing import Any
 
 import jwt
@@ -63,6 +65,28 @@ def decode_access_token(token: str, settings: JwtSettings) -> AuthIdentity:
             headers={"WWW-Authenticate": "Bearer"},
         )
     return AuthIdentity(subject=subject, claims=claims)
+
+
+def order_events_settings(settings: JwtSettings) -> JwtSettings:
+    return replace(settings, audience=f"{settings.audience}:order-events")
+
+
+def issue_order_events_token(order_id: str, guest_reference: str) -> str:
+    settings = order_events_settings(JwtSettings.from_environment())
+    now = datetime.now(UTC)
+    return jwt.encode(
+        {
+            "sub": order_id,
+            "scope": "order_events",
+            "guest_token_hash": sha256(guest_reference.encode()).hexdigest(),
+            "iss": settings.issuer,
+            "aud": settings.audience,
+            "iat": now,
+            "exp": now + timedelta(minutes=5),
+        },
+        settings.secret,
+        algorithm="HS256",
+    )
 
 
 def get_current_identity(

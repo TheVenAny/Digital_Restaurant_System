@@ -7,6 +7,7 @@ class PaymentOutcomeScreen extends StatelessWidget {
   const PaymentOutcomeScreen({
     required this.payment,
     this.onOpenHostedCheckout,
+    this.onCompleteTestPayment,
     this.onCheckOrderStatus,
     this.onRetryPayment,
     this.onTrackOrder,
@@ -17,6 +18,7 @@ class PaymentOutcomeScreen extends StatelessWidget {
 
   final HostedPaymentViewData payment;
   final ValueChanged<Uri>? onOpenHostedCheckout;
+  final VoidCallback? onCompleteTestPayment;
   final VoidCallback? onCheckOrderStatus;
   final VoidCallback? onRetryPayment;
   final VoidCallback? onTrackOrder;
@@ -43,13 +45,17 @@ class PaymentOutcomeScreen extends StatelessWidget {
                       Icon(presentation.icon, size: 56),
                       const SizedBox(height: 16),
                       Text(
-                        presentation.title,
+                        payment.localTestCheckout
+                            ? 'Test checkout'
+                            : presentation.title,
                         style: Theme.of(context).textTheme.headlineSmall,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        payment.detail ?? presentation.message,
+                        payment.localTestCheckout
+                            ? 'Complete a simulated payment. No card is needed.'
+                            : payment.detail ?? presentation.message,
                         textAlign: TextAlign.center,
                       ),
                       const SizedBox(height: 8),
@@ -99,6 +105,14 @@ class PaymentOutcomeScreen extends StatelessWidget {
   List<Widget> _buildActions() {
     switch (payment.state) {
       case HostedPaymentState.requiresAction:
+        if (payment.localTestCheckout) {
+          return [
+            FilledButton(
+              onPressed: onCompleteTestPayment,
+              child: const Text('Complete test payment'),
+            ),
+          ];
+        }
         final redirect = payment.redirectUri;
         return [
           FilledButton.icon(

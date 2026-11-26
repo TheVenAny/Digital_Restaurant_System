@@ -17,6 +17,7 @@ dependencies = [
     "redis>=5.0.1,<6.0.0",
     "Babel>=2.15.0,<3.0.0",
     "PyJWT>=2.9.0,<3.0.0",
+    "stripe>=11.0.0,<16.0.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
 ]
 

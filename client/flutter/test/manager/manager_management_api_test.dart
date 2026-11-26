@@ -59,6 +59,11 @@ void main() {
 
     expect(assignments.single.locationId, 'truck-1');
     expect(assignments.single.active, isTrue);
+    final menuReadRequest = requests.firstWhere(
+      (request) =>
+          request.method == 'GET' && request.url.path.endsWith('/menu'),
+    );
+    expect(menuReadRequest.url.path, '/api/v1/manager/locations/truck-1/menu');
     expect(
       requests.every((request) => !request.url.path.contains('restaurant-2')),
       isTrue,

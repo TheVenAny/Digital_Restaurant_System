@@ -60,6 +60,7 @@ final class RecoveringWebSocketClient implements LiveEventClient {
   final RestReload _reloadFromRest;
   final WebSocketConnector _connector;
   String? _accessToken;
+  Future<String> Function()? _accessTokenProvider;
   final Map<ApiResource, String?> _resources = {};
   final Map<ApiResource, String> _serverSubscriptionIds = {};
   final Map<String, ApiResource> _pendingSubscriptionRequests = {};
@@ -111,6 +112,14 @@ final class RecoveringWebSocketClient implements LiveEventClient {
       throw StateError('Cannot replace WebSocket credentials while connected');
     }
     _accessToken = normalized;
+    _accessTokenProvider = null;
+  }
+
+  /// Requests a fresh credential before each connection or reconnect.
+  void setAccessTokenProvider(Future<String> Function() provider) {
+    _ensureUsable();
+    _accessTokenProvider = provider;
+    _accessToken = null;
   }
 
   @override
@@ -190,7 +199,11 @@ final class RecoveringWebSocketClient implements LiveEventClient {
 
     WebSocketChannel? channel;
     try {
-      final token = _accessToken;
+      final provider = _accessTokenProvider;
+      final token = provider == null ? _accessToken : await provider();
+      if (generation != _generation || _manuallyDisconnected) {
+        return;
+      }
       final endpoint = token == null
           ? _config.eventsUri
           : _config.eventsUri.replace(

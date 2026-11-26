@@ -24,6 +24,7 @@ from app.domain.common import ensure_utc, utc_isoformat, utcnow
 from app.domain.locations import Location
 from app.domain.orders.models import Order, OrderStatusUpdate
 from app.events.outbox import DEFAULT_EVENT_STORE, EventEnvelope
+from app.services.order_notifications import enqueue_order_notifications
 
 
 def publish_order_status_changed_event(
@@ -235,14 +236,18 @@ def _publish_order_status_changes(
         if not isinstance(status_update, OrderStatusUpdate):
             continue
 
-        state = inspect(status_update)
-        if state.pending and status_update.order_id is not None:
-            # This is a new status update record, find its associated order
+        if not inspect(status_update).pending:
+            continue
+        order = status_update.order
+        if order is None and status_update.order_id is not None:
             order = session.get(Order, status_update.order_id)
-            if order is None:
-                continue
-            # Publish the event for this status transition
+        if order is None:
+            continue
+        # Payment flows publish separately for history entries appended to the order.
+        if status_update.order_id is not None:
             publish_order_status_changed_event(session, order, status_update.previous_status)
+        if status_update.customer_visible:
+            enqueue_order_notifications(session, order, status_update.new_status)
 
 
 __all__ = [

@@ -6,6 +6,31 @@ import 'package:digital_restaurant_system/staff/staff.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('keeps the order queue available when table service fails', () async {
+    final gateway = _StaffGateway()
+      ..serviceRequestError = StateError('Not found');
+    final live = _LiveClient();
+    final controller = StaffOperationsController(
+      gateway: gateway,
+      liveClient: live,
+      locationId: 'restaurant-1',
+    );
+    await controller.initialize();
+
+    expect(controller.orders.single.status, StaffOrderStatus.accepted);
+    expect(controller.errorMessage, isNull);
+    expect(controller.serviceRequestsErrorMessage, contains('Not found'));
+
+    await controller.updateOrderStatus(
+      'order-1',
+      const StaffStatusUpdateDraft(status: StaffOrderStatus.preparing),
+    );
+    expect(controller.orders.single.status, StaffOrderStatus.preparing);
+    expect(controller.errorMessage, isNull);
+    controller.dispose();
+    await live.dispose();
+  });
+
   test(
     'propagates status updates and clears data when access is revoked',
     () async {
@@ -50,6 +75,7 @@ void main() {
 
 final class _StaffGateway implements StaffOperationsGateway {
   StaffQueueOrder order = _order(StaffOrderStatus.accepted);
+  Object? serviceRequestError;
 
   @override
   Future<List<StaffQueueOrder>> getStaffQueue(String locationId) async => [
@@ -59,7 +85,10 @@ final class _StaffGateway implements StaffOperationsGateway {
   @override
   Future<List<StaffServiceRequest>> getServiceRequests(
     String locationId,
-  ) async => const [];
+  ) async {
+    if (serviceRequestError case final error?) throw error;
+    return const [];
+  }
 
   @override
   Future<StaffQueueOrder> updateOrderStatus(

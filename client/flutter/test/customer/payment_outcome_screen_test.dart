@@ -56,6 +56,27 @@ void main() {
     expect(checks, 1);
   });
 
+  testWidgets('local test checkout submits in the app', (tester) async {
+    var submissions = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: PaymentOutcomeScreen(
+          payment: const HostedPaymentViewData(
+            orderId: 'order-test',
+            state: HostedPaymentState.requiresAction,
+            localTestCheckout: true,
+          ),
+          onCompleteTestPayment: () => submissions++,
+        ),
+      ),
+    );
+
+    expect(find.text('Test checkout'), findsOneWidget);
+    expect(find.text('Open secure payment'), findsNothing);
+    await tester.tap(find.text('Complete test payment'));
+    expect(submissions, 1);
+  });
+
   testWidgets('confirmed payment alone enables private tracking', (
     tester,
   ) async {

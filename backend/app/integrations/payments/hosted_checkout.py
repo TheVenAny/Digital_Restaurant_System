@@ -99,31 +99,33 @@ class HostedCheckoutGateway(PaymentGateway):
 
         try:
             import stripe  # type: ignore
-        except ImportError as exc:  # pragma: no cover - optional dependency
+        except ImportError as exc:  # pragma: no cover - packaging error
             raise RuntimeError(
                 "The Stripe SDK is not installed. Install the provider library or use mock mode."
             ) from exc
 
-        stripe.api_key = self._api_key
-        session = stripe.checkout.Session.create(
-            mode="payment",
-            line_items=[
-                {
-                    "price_data": {
-                        "currency": normalized_currency.lower(),
-                        "product_data": {
-                            "name": f"Order {order_id}",
+        try:
+            session = stripe.checkout.Session.create(
+                api_key=self._api_key,
+                payment_method_types=["card"],
+                mode="payment",
+                line_items=[
+                    {
+                        "price_data": {
+                            "currency": normalized_currency.lower(),
+                            "product_data": {"name": f"Order {order_id}"},
+                            "unit_amount": normalized_amount,
                         },
-                        "unit_amount": normalized_amount,
-                    },
-                    "quantity": 1,
-                }
-            ],
-            success_url=success_url or f"{self._base_url}/success?order_id={{CHECKOUT_SESSION_ID}}",
-            cancel_url=cancel_url or f"{self._base_url}/cancel?order_id={order_id}",
-            customer_email=customer_email,
-            metadata=session_metadata,
-        )
+                        "quantity": 1,
+                    }
+                ],
+                success_url=success_url or f"{self._base_url}/success?order_id={{CHECKOUT_SESSION_ID}}",
+                cancel_url=cancel_url or f"{self._base_url}/cancel?order_id={order_id}",
+                customer_email=customer_email,
+                metadata=session_metadata,
+            )
+        except stripe.StripeError as exc:
+            raise RuntimeError("The payment provider could not create a checkout session.") from exc
         return HostedCheckoutSession(
             provider=self.provider_name,
             provider_reference=session.id,
@@ -132,10 +134,10 @@ class HostedCheckoutGateway(PaymentGateway):
             currency=normalized_currency,
             status="pending",
             provider_metadata={
-                "mode": "live",
+                "mode": "live" if getattr(session, "livemode", False) else "test",
                 "session_id": session.id,
                 "payment_status": getattr(session, "payment_status", "pending"),
-                **self.sanitize_metadata(getattr(session, "metadata", {}) or {}),
+                **self.sanitize_metadata(session_metadata),
             },
         )
 

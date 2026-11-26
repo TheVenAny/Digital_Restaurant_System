@@ -169,22 +169,12 @@ class _StaffOperationalWorkspaceState
       gateway: OperationalApi(_restClient),
       liveClient: _liveClient,
       locationId: widget.session.locationId,
+      refreshTarget: widget.initialTool == _StaffTool.service
+          ? OperationalRefreshTarget.serviceRequests
+          : OperationalRefreshTarget.staffQueue,
     );
     _menuApi = CustomerApiClient(restClient: _restClient);
     unawaited(_controller.initialize());
-    WidgetsBinding.instance.addPostFrameCallback((_) => _openInitialTool());
-  }
-
-  void _openInitialTool() {
-    if (!mounted) return;
-    switch (widget.initialTool) {
-      case _StaffTool.orders:
-        _openQueue();
-      case _StaffTool.service:
-        _openService();
-      case _StaffTool.recordOrder:
-        _openRecordOrder();
-    }
   }
 
   @override
@@ -193,44 +183,6 @@ class _StaffOperationalWorkspaceState
     if (_recoveringClient case final client?) unawaited(client.dispose());
     _restClient.close();
     super.dispose();
-  }
-
-  void _openQueue() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) => StaffOrderQueueScreen(
-            locationName: widget.session.locationId,
-            orders: _controller.orders,
-            onOpenOrder: _openOrder,
-            onRefresh: _controller.refreshQueue,
-            onRecordOrder: _openRecordOrder,
-            isLoading: _controller.isLoading,
-            errorMessage: _controller.errorMessage,
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _openService() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => AnimatedBuilder(
-          animation: _controller,
-          builder: (context, _) => TableServiceDashboard(
-            locationName: widget.session.locationId,
-            assignments: const [],
-            requests: _controller.serviceRequests,
-            onUpdateRequest: _controller.updateServiceRequest,
-            onRefresh: _controller.refreshServiceRequests,
-            isLoading: _controller.isLoading,
-            errorMessage: _controller.errorMessage,
-          ),
-        ),
-      ),
-    );
   }
 
   void _openOrder(StaffQueueOrder order) {
@@ -258,20 +210,48 @@ class _StaffOperationalWorkspaceState
   }
 
   void _openRecordOrder() {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => _StaffOrderEntryRoute(
-          session: widget.session,
-          controller: _controller,
-          menuApi: _menuApi,
-        ),
-      ),
-    );
+    Navigator.of(
+      context,
+    ).push(MaterialPageRoute<void>(builder: (_) => _buildRecordOrder()));
   }
+
+  Widget _buildRecordOrder() => _StaffOrderEntryRoute(
+    session: widget.session,
+    controller: _controller,
+    menuApi: _menuApi,
+  );
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (widget.initialTool == _StaffTool.recordOrder) {
+      return _buildRecordOrder();
+    }
+
+    return AnimatedBuilder(
+      animation: _controller,
+      builder: (context, _) {
+        if (widget.initialTool == _StaffTool.service) {
+          return TableServiceDashboard(
+            locationName: widget.session.locationId,
+            assignments: const [],
+            requests: _controller.serviceRequests,
+            onUpdateRequest: _controller.updateServiceRequest,
+            onRefresh: _controller.refreshServiceRequests,
+            isLoading: _controller.isLoading,
+            errorMessage: _controller.serviceRequestsErrorMessage,
+          );
+        }
+        return StaffOrderQueueScreen(
+          locationName: widget.session.locationId,
+          orders: _controller.orders,
+          onOpenOrder: _openOrder,
+          onRefresh: _controller.refreshQueue,
+          onRecordOrder: _openRecordOrder,
+          isLoading: _controller.isLoading,
+          errorMessage: _controller.errorMessage,
+        );
+      },
+    );
   }
 }
 

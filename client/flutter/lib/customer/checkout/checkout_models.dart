@@ -182,6 +182,7 @@ final class HostedPaymentViewData {
     required this.orderId,
     required this.state,
     this.redirectUri,
+    this.localTestCheckout = false,
     this.detail,
     this.trackingAccessToken,
   });
@@ -200,14 +201,16 @@ final class HostedPaymentViewData {
       state: HostedPaymentState.fromWireName(state),
       redirectUri: redirectUri is String ? Uri.tryParse(redirectUri) : null,
       detail: detail is String ? detail : null,
-      trackingAccessToken:
-          trackingAccessToken is String ? trackingAccessToken : null,
+      trackingAccessToken: trackingAccessToken is String
+          ? trackingAccessToken
+          : null,
     );
   }
 
   final String orderId;
   final HostedPaymentState state;
   final Uri? redirectUri;
+  final bool localTestCheckout;
   final String? detail;
 
   /// Private token granting guest access to track the order.

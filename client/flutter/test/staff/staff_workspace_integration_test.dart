@@ -25,10 +25,6 @@ void main() {
         expect(request.url.queryParameters['locationId'], 'truck-1');
         return http.Response(jsonEncode([_orderJson()]), 200);
       }
-      if (request.url.path.endsWith('/staff/service-requests')) {
-        expect(request.url.queryParameters['locationId'], 'truck-1');
-        return http.Response('[]', 200);
-      }
       if (request.url.path.endsWith('/staff/orders/remote-order-1/status')) {
         statusUpdated = true;
         final body = jsonDecode(request.body) as Map<String, dynamic>;
@@ -76,6 +72,16 @@ void main() {
         requests.where((request) => request.method == 'POST'),
         hasLength(1),
       );
+      expect(
+        requests.where(
+          (request) => request.url.path.endsWith('/staff/service-requests'),
+        ),
+        isEmpty,
+      );
+      expect(find.text('truck-1 order queue'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Authorized staff access'), findsOneWidget);
     }, () => client);
   });
 }

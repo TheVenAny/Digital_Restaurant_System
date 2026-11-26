@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -8,12 +9,15 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.auth.jwt import AuthIdentity, get_current_identity
 from app.db.base import Base
 from app.db.session import get_db
-from app.domain.dining import DiningTable, DiningTableSession, TableAssignment
+from app.domain.common import utcnow
+from app.domain.dining import DiningTable, DiningTableSession, ServiceRequest, TableAssignment
 from app.domain.locations import Location
 from app.domain.menu import MenuItem, MenuItemLocation
 from app.domain.orders.models import Order, OrderItem
+from app.domain.staff import Role, StaffAccount, StaffLocation
 from app.events.models import EventRecord, OutboxRecord
 from app.main import create_app
 
@@ -219,6 +223,64 @@ def test_submit_service_request_rejects_note_over_500_chars(api) -> None:
     )
 
     assert response.status_code == 422
+
+
+def test_assigned_staff_can_list_claim_and_handle_table_requests(api) -> None:
+    client, test_sessions = api
+    with test_sessions() as db:
+        db.add(Role(id="server-role", name="server"))
+        for staff_id in ("server-1", "server-2"):
+            db.add(StaffAccount(
+                id=staff_id, login_identifier=staff_id, display_name=staff_id,
+            ))
+            db.add(StaffLocation(
+                staff_account_id=staff_id, location_id="restaurant", role_id="server-role",
+            ))
+        db.add(DiningTable(id="table-1", location_id="restaurant", table_label="A1"))
+        db.add(DiningTableSession(table_id="table-1"))
+        db.add(TableAssignment(table_id="table-1", staff_member_id="server-1"))
+        db.add(ServiceRequest(table_id="table-1", created_at=utcnow() - timedelta(hours=2)))
+        db.commit()
+
+    created = client.post(
+        "/api/v1/tables/table-1/service-requests",
+        json={"requestType": "server"},
+    )
+    assert created.status_code == 201
+    request_id = created.json()["id"]
+    url = "/api/v1/staff/service-requests"
+    request_url = f"{url}/{request_id}"
+    identity = "server-2"
+    client.app.dependency_overrides[get_current_identity] = lambda: AuthIdentity(identity, {})
+
+    assert client.get(url, params={"locationId": "restaurant"}).json() == []
+    assert client.patch(request_url, json={"status": "claimed"}).status_code == 403
+    identity = "server-1"
+    assert client.get(url, params={"locationId": "another-location"}).status_code == 403
+    requests = client.get(url, params={"locationId": "restaurant"}).json()
+    assert [request["id"] for request in requests] == [request_id]
+    assert requests[0]["tableLabel"] == "A1"
+    assert requests[0]["status"] == "open"
+
+    assert client.patch(request_url, json={"status": "handled"}).status_code == 409
+    claimed = client.patch(request_url, json={"status": "claimed"})
+    assert claimed.status_code == 200
+    assert claimed.json()["claimedByName"] == "server-1"
+    assert client.patch(request_url, json={"status": "claimed"}).json() == claimed.json()
+    handled = client.patch(request_url, json={"status": "handled"})
+    assert handled.status_code == 200
+    assert handled.json()["status"] == "handled"
+
+    with test_sessions() as db:
+        updates = db.scalars(
+            select(EventRecord)
+            .where(EventRecord.event_type == "service_request.updated")
+            .order_by(EventRecord.occurred_at)
+        ).all()
+        assert [record.payload["data"]["status"] for record in updates] == ["claimed", "handled"]
+        for record in updates:
+            assert record.payload["data"]["recipientStaffId"] == "server-1"
+            assert db.scalar(select(OutboxRecord).where(OutboxRecord.event_id == record.event_id))
 
 
 def test_review_table_bill_aggregates_open_dine_in_orders(api) -> None:

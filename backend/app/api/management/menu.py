@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -9,8 +9,15 @@ from sqlalchemy.orm import Session
 
 from app.auth.jwt import AuthIdentity, get_current_identity
 from app.db.session import get_db
-from app.domain.locations import Location, get_active_location
-from app.domain.menu import MenuItem, MenuItemLocation, get_location_menu
+from app.domain.locations import get_active_location
+from app.domain.menu import (
+    MenuItem,
+    MenuItemLocation,
+    get_location_menu,
+    menu_option_choices,
+    menu_option_limits,
+    menu_option_price_delta,
+)
 from app.domain.staff import StaffAccount, staff_has_permission
 
 router = APIRouter(prefix="/locations", tags=["Management", "Menu"])
@@ -54,6 +61,36 @@ class MenuItemResponse(ApiModel):
     description: str | None = None
 
 
+def _client_menu_options(options: list[dict[str, Any]], currency: str) -> list[dict[str, Any]]:
+    transformed: list[dict[str, Any]] = []
+    for option in options:
+        minimum, maximum = menu_option_limits(option)
+        choices: list[dict[str, Any]] = []
+        for selection in menu_option_choices(option):
+            choice: dict[str, Any] = {
+                "id": selection.get("id"),
+                "name": selection.get("name", selection.get("id")),
+            }
+            price_delta = menu_option_price_delta(selection)
+            if price_delta:
+                choice["priceAdjustment"] = {
+                    "amountMinor": price_delta,
+                    "currency": currency,
+                }
+            choices.append(choice)
+        transformed.append(
+            {
+                "id": option.get("id"),
+                "name": option.get("name"),
+                "required": option.get("required", False),
+                "minSelections": minimum,
+                "maxSelections": maximum,
+                "choices": choices,
+            }
+        )
+    return transformed
+
+
 def _require_manager_privilege(db: Session, *, subject: str, location_id: str) -> None:
     staff_account = db.get(StaffAccount, subject)
     if staff_account is None:
@@ -61,7 +98,9 @@ def _require_manager_privilege(db: Session, *, subject: str, location_id: str) -
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only an authorized manager can update this location menu.",
         )
-    has_menu_permission = staff_has_permission(db, staff_account.id, "menu.manage", location_id=location_id)
+    has_menu_permission = staff_has_permission(
+        db, staff_account.id, "menu.manage", location_id=location_id
+    )
     has_location_permission = staff_has_permission(
         db, staff_account.id, "location.manage", location_id=location_id
     )
@@ -72,15 +111,19 @@ def _require_manager_privilege(db: Session, *, subject: str, location_id: str) -
         )
 
 
-def _menu_item_response(location_id: str, db: Session, item: MenuItem, item_location: MenuItemLocation) -> MenuItemResponse:
-    price_minor = item_location.price_minor if item_location.price_minor is not None else item.price_minor
+def _menu_item_response(
+    location_id: str, db: Session, item: MenuItem, item_location: MenuItemLocation
+) -> MenuItemResponse:
+    price_minor = (
+        item_location.price_minor if item_location.price_minor is not None else item.price_minor
+    )
     currency = item_location.currency or item.currency
     return MenuItemResponse(
         id=item.id,
         name=item.name,
         price=MoneyResponse(amountMinor=price_minor, currency=currency),
         available=bool(item_location.available),
-        options=item.options,
+        options=_client_menu_options(item.options, currency),
         dietary_attributes=item.dietary_attributes,
         nutrition=item.nutrition,
         allergen_information=item.allergen_information,
@@ -96,6 +139,31 @@ def _location_menu_snapshot(db: Session, location_id: str) -> list[MenuItemRespo
     return payload
 
 
+@router.get(
+    "/{locationId}/menu",
+    response_model=list[MenuItemResponse],
+    summary="Get a location's configured menu items, prices, and availability",
+)
+def get_managed_location_menu(
+    locationId: str,
+    identity: Annotated[AuthIdentity, Depends(get_current_identity)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[MenuItemResponse]:
+    if not locationId or not locationId.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="A location identifier is required.",
+        )
+    location = get_active_location(db, locationId)
+    if location is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Location not found.",
+        )
+    _require_manager_privilege(db, subject=identity.subject, location_id=location.id)
+    return _location_menu_snapshot(db, location.id)
+
+
 @router.put(
     "/{locationId}/menu",
     response_model=list[MenuItemResponse],
@@ -104,8 +172,8 @@ def _location_menu_snapshot(db: Session, location_id: str) -> list[MenuItemRespo
 def update_location_menu(
     locationId: str,
     items: list[MenuItemInput],
-    identity: AuthIdentity = Depends(get_current_identity),
-    db: Session = Depends(get_db),
+    identity: Annotated[AuthIdentity, Depends(get_current_identity)],
+    db: Annotated[Session, Depends(get_db)],
 ) -> list[MenuItemResponse]:
     if not locationId or not locationId.strip():
         raise HTTPException(
@@ -173,7 +241,7 @@ def update_location_menu(
                 MenuItemLocation.menu_item_id == item_id,
             )
         )
-        
+
         previous_available = None
         if existing_link is None:
             existing_link = MenuItemLocation(
@@ -184,17 +252,17 @@ def update_location_menu(
             db.add(existing_link)
         else:
             previous_available = existing_link.available
-            
+
         existing_link.available = bool(item.available)
         if item.price is not None:
             existing_link.price_minor = item.price.amount_minor
             existing_link.currency = item.price.currency
         db.flush()
-        
+
         # Publish menu availability changed event if availability toggled
         if previous_available is not None and previous_available != existing_link.available:
             from app.services.inventory_events import publish_menu_availability_changed_event
-            
+
             publish_menu_availability_changed_event(
                 db,
                 item_id,

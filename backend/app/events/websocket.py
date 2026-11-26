@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
-from app.auth.jwt import AuthIdentity, JwtSettings, decode_access_token
+from app.auth.jwt import AuthIdentity, JwtSettings, decode_access_token, order_events_settings
 from app.events.outbox import DEFAULT_EVENT_STORE, EventEnvelope, ReplayUnavailable
 
 logger = logging.getLogger("restaurant.events")
@@ -219,6 +219,10 @@ class WebSocketSubscriptionManager:
         resource_id: str,
         location_id: str | None,
     ) -> bool:
+        if identity.claims.get("scope") == "order_events" and (
+            resource_kind != "order" or resource_id != identity.subject
+        ):
+            return False
         expiry = identity.claims.get("exp")
         if isinstance(expiry, (int, float)) and datetime.now(UTC).timestamp() >= expiry:
             return False
@@ -264,9 +268,14 @@ def _get_identity_from_websocket(websocket: WebSocket) -> AuthIdentity | None:
         return None
 
     try:
-        return decode_access_token(token, JwtSettings.from_environment())
+        settings = JwtSettings.from_environment()
+        try:
+            return decode_access_token(token, settings)
+        except HTTPException:
+            identity = decode_access_token(token, order_events_settings(settings))
     except HTTPException:
         return None
+    return identity if identity.claims.get("scope") == "order_events" else None
 
 
 @router.websocket("/events")

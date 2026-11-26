@@ -13,8 +13,8 @@ from app.auth.jwt import AuthIdentity, get_current_identity
 from app.db.base import Base
 from app.db.session import get_db
 from app.domain.common import utcnow
-from app.domain.locations import Location
 from app.domain.inventory import Ingredient, InventoryBalance
+from app.domain.locations import Location
 from app.domain.menu import MenuItem, MenuItemLocation
 from app.domain.staff import Role, StaffAccount, StaffLocation
 from app.main import create_app
@@ -137,6 +137,82 @@ def test_manager_can_update_location_menu(manager_api) -> None:
         assert item_location.available is True
         assert item_location.price_minor == 1200
         assert item_location.currency == "USD"
+
+
+def test_manager_menu_read_preserves_configured_unavailable_items(manager_api) -> None:
+    client, test_sessions = manager_api
+    with test_sessions() as db:
+        _seed_manager_location(db)
+        db.add_all(
+            [
+                MenuItem(
+                    id="burger",
+                    name="Burger",
+                    price_minor=1200,
+                    currency="USD",
+                    options=[
+                        {
+                            "id": "size",
+                            "name": "Size",
+                            "required": True,
+                            "selections": [
+                                {
+                                    "id": "large",
+                                    "name": "Large",
+                                    "price_delta_minor": 300,
+                                }
+                            ],
+                        }
+                    ],
+                ),
+                MenuItem(
+                    id="salad",
+                    name="Salad",
+                    price_minor=800,
+                    currency="USD",
+                ),
+                MenuItemLocation(
+                    location_id="restaurant",
+                    menu_item_id="burger",
+                    available=True,
+                    price_minor=1200,
+                    currency="USD",
+                ),
+                MenuItemLocation(
+                    location_id="restaurant",
+                    menu_item_id="salad",
+                    available=False,
+                    price_minor=800,
+                    currency="USD",
+                ),
+            ]
+        )
+        db.commit()
+
+    response = client.get("/api/v1/manager/locations/restaurant/menu")
+
+    assert response.status_code == 200
+    assert {item["id"]: item["available"] for item in response.json()} == {
+        "burger": True,
+        "salad": False,
+    }
+    burger = next(item for item in response.json() if item["id"] == "burger")
+    assert burger["options"] == [
+        {
+            "id": "size",
+            "name": "Size",
+            "required": True,
+            "minSelections": 1,
+            "maxSelections": 1,
+            "choices": [
+                {
+                    "id": "large",
+                    "name": "Large",
+                    "priceAdjustment": {"amountMinor": 300, "currency": "USD"},
+                }
+            ],
+        }
+    ]
 
 
 def test_manager_can_update_location_operations(manager_api) -> None:
@@ -347,9 +423,7 @@ def test_manager_can_update_truck_position_and_stale_status(manager_api) -> None
 
     locations_response = client.get("/api/v1/locations")
     assert locations_response.status_code == 200
-    stale_location = next(
-        item for item in locations_response.json() if item["id"] == "truck"
-    )
+    stale_location = next(item for item in locations_response.json() if item["id"] == "truck")
     assert stale_location["coordinates"] == {"latitude": 41.7, "longitude": -87.4}
     assert stale_location["locationStale"] is True
     assert stale_location["serviceAvailability"] == "unavailable"
